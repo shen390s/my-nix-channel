@@ -17,23 +17,23 @@
 }:
 
 let
-  version = "1.8.3";
+  version = "1.11.0";
 
   releases = {
     x86_64-linux = {
       asset = "smolvm-${version}-linux-x86_64.tar.gz";
       root = "smolvm-${version}-linux-x86_64";
-      hash = "sha256-K5CwZB19yrd36B28jynM9LRfeTatQLB/HtJGfYIxuGw=";
+      hash = "sha256-/pYhJteoxejfr1GOCx2X2fvjo53JtHDeVeQMs74aUf0=";
     };
     aarch64-linux = {
       asset = "smolvm-${version}-linux-arm64.tar.gz";
       root = "smolvm-${version}-linux-arm64";
-      hash = "sha256-hf743j02/rOQhLXpfVLnczUHMxZvxpr5A8JhiXB2lEs=";
+      hash = "sha256-XUf3FHmRRMhKQqtIIVbWDaUNXzPPGsDktC4Viv5/PSQ=";
     };
     aarch64-darwin = {
       asset = "smolvm-${version}-darwin-arm64.tar.gz";
       root = "smolvm-${version}-darwin-arm64";
-      hash = "sha256-EvQ3uAZ/Lcj89eUypVeLdF3dFrZNpFAg47Hg5q8cS3Y=";
+      hash = "sha256-xAeLC036+XYgXV006ZvsafvAPj/BOoXEfwHH90rWaiU=";
     };
   };
 
