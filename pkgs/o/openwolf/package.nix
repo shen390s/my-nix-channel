@@ -1,4 +1,4 @@
-{ lib, buildNpmPackage, fetchurl }:
+{ lib, buildNpmPackage, fetchurl, makeWrapper, pm2 }:
 
 buildNpmPackage rec {
   pname = "openwolf";
@@ -24,6 +24,9 @@ buildNpmPackage rec {
 
   dontNpmBuild = true;
 
+  nativeBuildInputs = [ makeWrapper ];
+  buildInputs = [ pm2 ];
+
   installPhase = ''
     runHook preInstall
 
@@ -31,8 +34,9 @@ buildNpmPackage rec {
     cp -r dist src/templates package.json node_modules $out/lib/node_modules/openwolf/
 
     mkdir -p $out/bin
-    ln -s $out/lib/node_modules/openwolf/dist/bin/openwolf.js $out/bin/openwolf
     chmod +x $out/lib/node_modules/openwolf/dist/bin/openwolf.js
+    makeWrapper $out/lib/node_modules/openwolf/dist/bin/openwolf.js $out/bin/openwolf \
+      --prefix PATH : ${pm2}/bin
 
     runHook postInstall
   '';
