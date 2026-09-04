@@ -92,6 +92,7 @@ let
   tla-toolbox = callPackage ./pkgs/t/tla-toolbox/package.nix {};
   llmfit = callPackage ./pkgs/l/llmfit/package.nix {};
   openwolf = callPackage ./pkgs/o/openwolf/package.nix {};
+  open-knowledge = callPackage ./pkgs/o/open-knowledge/package.nix {};
   my-ttf-fonts = callPackage ./pkgs/f/fonts/package.nix {};
 in
 {
@@ -120,5 +121,6 @@ in
   tla-toolbox = tla-toolbox;
   llmfit = llmfit;
   openwolf = openwolf;
+  open-knowledge = open-knowledge;
   my-ttf-fonts = my-ttf-fonts;
 }
