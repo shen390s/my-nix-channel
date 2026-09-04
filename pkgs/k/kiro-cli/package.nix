@@ -2,16 +2,16 @@
 
 let
   pname = "kiro-cli";
-  version = "2.19.0";
+  version = "2.20.0";
 
   srcs = {
     x86_64-linux = fetchurl {
       url = "https://prod.download.cli.kiro.dev/stable/${version}/kirocli-x86_64-linux.tar.gz";
-      hash = "sha256-+8PU8z1fE1OUZ+1DWjIorjkKOjHB8k2eqjnN5oe0kWw=";
+      hash = "sha256-IAkx57p+2WtFFdSJ4jI0Z0pkRtu9HlqDW7aWih00zHM=";
     };
     aarch64-linux = fetchurl {
       url = "https://prod.download.cli.kiro.dev/stable/${version}/kirocli-aarch64-linux.tar.gz";
-      hash = "sha256-0B+ngW1msSJZi1BdgCrDYsvCYp1i4F8erPmyuwHjNXs=";
+      hash = "sha256-YhvdxE32Tuvbt7TWZR1vZ1NuENexVXIKAgyVJFGSBnw=";
     };
   };
 in stdenv.mkDerivation {

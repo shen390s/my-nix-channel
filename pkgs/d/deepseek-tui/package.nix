@@ -9,13 +9,13 @@
 
 rustPlatform.buildRustPackage {
   pname = "codewhale";
-  version = "0.9.8";
+  version = "0.9.11";
 
   src = fetchFromGitHub {
     owner = "Hmbown";
     repo = "CodeWhale";
-    rev = "v0.9.8";
-    hash = "sha256-/j43zxaC7rOu4M2Sk9khI/Bb2drs9n/WghhJiKqQDyU=";
+    rev = "v0.9.11";
+    hash = "sha256-75NJhfu3KMEa60sp929CSXONUvspduxjl/yniO5dlfk=";
   };
 
   cargoHash = lib.fakeHash;

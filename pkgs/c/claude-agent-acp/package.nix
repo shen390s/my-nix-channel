@@ -2,13 +2,13 @@
 
 buildNpmPackage rec {
   pname = "claude-agent-acp";
-  version = "0.69.0";
+  version = "0.70.0";
 
   src = fetchFromGitHub {
     owner = "agentclientprotocol";
     repo = "claude-agent-acp";
     rev = "v${version}";
-    hash = "sha256-x0k+5EhGx3y6Xd2rswTWMfYb0ZAYf5D+DaACr14uNMM=";
+    hash = "sha256-vh0VdeulR22PPEN6ZuM77d+1SYdWQ/TwzbiGrOktKZI=";
   };
 
   npmDepsHash = "sha256-Zr9aKUoIVheaFBMBmpZovsP0hWt0tqnxk/PMEjgP9HY=";
