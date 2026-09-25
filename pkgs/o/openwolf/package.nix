@@ -2,11 +2,11 @@
 
 buildNpmPackage rec {
   pname = "openwolf";
-  version = "2.5.0";
+  version = "2.5.2";
 
   src = fetchurl {
     url = "https://registry.npmjs.org/openwolf/-/openwolf-${version}.tgz";
-    hash = "sha512-PslCmYpk8zszbVWV1bKLMFdK70Ldwl1Elfyfen0xkuQERKgbN/R6Oht6Q2PdPLr+YNHxZbuqpAgIdpMOIyDV0Q==";
+    hash = "sha512-UVHARmFaYoqXJoEIgohmOTCHI8uiPJVEISZyLVrgsQIw4xqDK/uD61B6xJbJx8cn/XOauPincXrSTH4AvKfGxw==";
   };
 
   sourceRoot = ".";
@@ -20,7 +20,7 @@ buildNpmPackage rec {
     cp ${./package.json} package.json
   '';
 
-  npmDepsHash = "sha256-IOnZERYkL6tyiX6RFU05PT98IoBBP4UJtjT47AwjTc0=";
+  npmDepsHash = "sha256-dmXdBpRnDCPTfhUIC2iBZwXK6B3020uRM3KKBwkPSfk=";
 
   dontNpmBuild = true;
 

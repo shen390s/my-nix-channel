@@ -2,16 +2,19 @@
 
 let
   pname = "kiro-cli";
-  version = "2.20.0";
+  version = "2.23.0";
 
   srcs = {
     x86_64-linux = fetchurl {
       url = "https://prod.download.cli.kiro.dev/stable/${version}/kirocli-x86_64-linux.tar.gz";
-      hash = "sha256-IAkx57p+2WtFFdSJ4jI0Z0pkRtu9HlqDW7aWih00zHM=";
+      hash = "sha256-qZH3PAwB0lvEkW30FEh07PsvsQklaOrnYQluu655boQ=";
     };
     aarch64-linux = fetchurl {
       url = "https://prod.download.cli.kiro.dev/stable/${version}/kirocli-aarch64-linux.tar.gz";
-      hash = "sha256-YhvdxE32Tuvbt7TWZR1vZ1NuENexVXIKAgyVJFGSBnw=";
+      # TODO: unverified for 2.23.0. flake.nix only builds x86_64-linux, so this
+      # is never evaluated here. Reveal with `nix-prefetch-url <url>` (or a
+      # failing build) before enabling aarch64-linux.
+      hash = lib.fakeHash;
     };
   };
 in stdenv.mkDerivation {

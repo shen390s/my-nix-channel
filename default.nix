@@ -95,6 +95,7 @@ let
   open-knowledge = callPackage ./pkgs/o/open-knowledge/package.nix {};
   my-ttf-fonts = callPackage ./pkgs/f/fonts/package.nix {};
   zed = callPackage ./pkgs/z/zed/package.nix {};
+  agent-orchestrator = callPackage ./pkgs/a/agent-orchestrator/package.nix {};
 in
 {
   xbuild = xbuild;
@@ -125,4 +126,5 @@ in
   open-knowledge = open-knowledge;
   my-ttf-fonts = my-ttf-fonts;
   zed = zed;
+  agent-orchestrator = agent-orchestrator;
 }

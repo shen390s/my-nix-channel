@@ -17,24 +17,25 @@ let
     doInstallCheck = false;
   });
 
-  # Pre-built dashboard SPA (built from website/ with `npm ci && npx vite build`).
-  # To rebuild: cd into a KiroCrew v0.2.0 checkout, cd website,
-  # npm ci --noproxy registry.npmjs.org && npx vite build
-  # then replace pkgs/k/kiro-crew/dashboard.tar.gz with website/dist tarball.
+  # Pre-built dashboard SPA (built from website/ with `npm ci && npm run build`).
+  # To rebuild: cd into a KiroCrew v0.6.0 checkout, cd website,
+  # npm ci && npm run build
+  # then tar the resulting website/dist (rooted at ./) into
+  # pkgs/k/kiro-crew/dashboard.tar.gz.
   dashboard = builtins.path {
-    name = "kirocrew-dashboard-0.2.0";
+    name = "kirocrew-dashboard-0.6.0";
     path = ./dashboard.tar.gz;
   };
 in python.buildPythonApplication rec {
   pname = "kirocrew";
-  version = "0.2.0";
+  version = "0.6.0";
   pyproject = true;
 
   src = fetchFromGitHub {
     owner = "kirodotdev";
     repo = "KiroCrew";
     rev = "v${version}";
-    hash = "sha256-TAJ83PKF7BZM7JDsy3aS/ONP6aOvphj80JkoSfoo2cg=";
+    hash = "sha256-lzORVE2Y84852cgAH3LbO6Zk9maeuzdzpzfh4CzKxd8=";
   };
 
   build-system = [
@@ -48,10 +49,12 @@ in python.buildPythonApplication rec {
     python.websockets
     python.cron-descriptor
     python.croniter
+    python.pathspec
     python.numpy
     python.snowballstemmer
     python.jinja2
     python.typing-extensions
+    python.openpyxl
     python.python-docx
     pdfplumber
     python.defusedxml
@@ -74,6 +77,7 @@ in python.buildPythonApplication rec {
     "websockets"
     "cron-descriptor"
     "croniter"
+    "cryptography"
   ];
 
   # pysqlite3-binary is a binary wheel not available in nixpkgs;
