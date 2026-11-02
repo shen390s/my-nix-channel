@@ -9,7 +9,7 @@ in stdenv.mkDerivation {
 
   src = fetchzip {
     url = "https://github.com/tlaplus/tlaplus/releases/download/v${version}/TLAToolbox-${version}-linux.gtk.x86_64.zip";
-    hash = "sha256-cXECx4GY/79F41UlBfPURcBQHhZuc1Sv5TkNsZ32RKQ=";
+    hash = "sha256-q4i2AswcvDeyQHwIYmwJ/OwubRRtQ6u2Dq5lnLW6ghM=";
   };
 
   nativeBuildInputs = [ autoPatchelfHook makeWrapper ];
