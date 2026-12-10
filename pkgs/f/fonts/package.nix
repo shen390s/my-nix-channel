@@ -10,7 +10,7 @@ stdenv.mkDerivation rec {
 
   src = fetchurl {
     url = "https://vcs.shenrs.eu/rshen/fonts/archive/v${version}.tar.gz";
-    hash = "sha256-X3jlNjHdVugQ2Loj16juEi+TLlirLk3APlW9Oc8ZRZk=";
+    hash = "sha256-Rb7teWLrmuDHJ5CXX83Y5l1/V7IG9AXtHN4y27nk+6w=";
   };
 
   unpackPhase = ''
