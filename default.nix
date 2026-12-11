@@ -87,6 +87,7 @@ let
   struct2json = callPackage ./pkgs/s/struct2json/package.nix {
     pkgs = pkgs;
   };
+  seadrive-fuse = callPackage ./pkgs/s/seadrive-fuse/package.nix {};
   smolvm = callPackage ./pkgs/s/smolvm/package.nix {};
   solomd = callPackage ./pkgs/s/solomd/package.nix {};
   tla-toolbox = callPackage ./pkgs/t/tla-toolbox/package.nix {};
@@ -118,6 +119,7 @@ in
   hermes-agent = hermes-agent;
   libcello_debug = libcello_debug;
   packcc = packcc_main;
+  seadrive-fuse = seadrive-fuse;
   smolvm = smolvm;
   solomd = solomd;
   struct2json = struct2json;
