@@ -18,24 +18,24 @@ let
   });
 
   # Pre-built dashboard SPA (built from website/ with `npm ci && npm run build`).
-  # To rebuild: cd into a KiroCrew v0.6.0 checkout, cd website,
+  # To rebuild: cd into a KiroCrew v0.15.0 checkout, cd website,
   # npm ci && npm run build
   # then tar the resulting website/dist (rooted at ./) into
   # pkgs/k/kiro-crew/dashboard.tar.gz.
   dashboard = builtins.path {
-    name = "kirocrew-dashboard-0.6.0";
+    name = "kirocrew-dashboard-0.15.0";
     path = ./dashboard.tar.gz;
   };
 in python.buildPythonApplication rec {
   pname = "kirocrew";
-  version = "0.6.0";
+  version = "0.15.0";
   pyproject = true;
 
   src = fetchFromGitHub {
     owner = "kirodotdev";
     repo = "KiroCrew";
     rev = "v${version}";
-    hash = "sha256-lzORVE2Y84852cgAH3LbO6Zk9maeuzdzpzfh4CzKxd8=";
+    hash = "sha256-8skcoznOQDxISEYZ3TKxWyrzPHpDvmrLk8dQqftxRz8=";
   };
 
   build-system = [
@@ -65,6 +65,15 @@ in python.buildPythonApplication rec {
     python.opentelemetry-api
     python.opentelemetry-sdk
     python.slack-sdk
+    python.httpx
+    python.h2
+    python.multidict
+    python.jsonschema
+    python.markdown-it-py
+    python.tzdata
+    python.olefile
+    python.publicsuffixlist
+    python.opentelemetry-exporter-otlp-proto-http
   ];
 
   nativeBuildInputs = [
@@ -78,22 +87,25 @@ in python.buildPythonApplication rec {
     "cron-descriptor"
     "croniter"
     "cryptography"
+    "publicsuffixlist"
+    "opentelemetry-exporter-otlp-proto-http"
   ];
 
   # pysqlite3-binary is a binary wheel not available in nixpkgs;
   # Python 3.12 ships sqlite3 in its stdlib which is sufficient.
   pythonRemoveDeps = [
     "pysqlite3-binary"
+    # rjieba (Chinese query splitting) is not in nixpkgs; search falls back
+    # to per-character splitting without it.
+    "rjieba"
     "uv"
   ];
 
   # Skip tests — they require network and dev tooling
   doCheck = false;
 
-  # Fix: shutil.copytree from Nix store preserves read-only permissions,
-  # causing PermissionError when writing the .kirocrew-managed marker.
+  # Raise the ACP request timeout (30s -> 90s).
   patches = [
-    ./fix-copytree-perms.patch
     ./increase-timeouts.patch
   ];
 

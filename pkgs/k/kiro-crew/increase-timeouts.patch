@@ -1,22 +1,13 @@
---- a/src/kiro_crew/acp/runtime.py
-+++ b/src/kiro_crew/acp/runtime.py
-@@ -156,7 +156,7 @@
- # server→client request with this itself (see _answer_ownerless_request);
- # mirrors the private constant AcpClient keeps for its own dispatch sites.
- _JSONRPC_METHOD_NOT_FOUND = -32601
+diff --git a/src/kiro_crew/acp/runtime_wire.py b/src/kiro_crew/acp/runtime_wire.py
+index 2d7c9870..08426f94 100644
+--- a/src/kiro_crew/acp/runtime_wire.py
++++ b/src/kiro_crew/acp/runtime_wire.py
+@@ -56,7 +56,7 @@ if TYPE_CHECKING:
+ logger = logging.getLogger("kiro_crew.acp.runtime")
+ 
+ 
 -_REQUEST_TIMEOUT = 30.0
 +_REQUEST_TIMEOUT = 90.0
- # One gateway event loop owns many independent SessionManager and worker-pool
- # callers. Keep their expensive subprocess spawn + initialize handshakes behind
- # one low process-wide-per-loop bound; worker pools use the same default.
---- a/src/kiro_crew/dashboard/handlers/agents.py
-+++ b/src/kiro_crew/dashboard/handlers/agents.py
-@@ -2124,7 +2124,7 @@
-                 env=env,
-             )
-             try:
--                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=10)
-+                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=45)
-             except asyncio.TimeoutError:
-                 try:
-                     proc.kill()
+ 
+ 
+ class _PendingRequests(dict):

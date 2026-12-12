@@ -14,7 +14,8 @@
 , libxcb
 , libGL
 , vulkan-loader
-, xorg
+, libx11
+, libxext
 , zlib
 , curl
 , nodejs
@@ -43,8 +44,8 @@ let
     vulkan-loader
     wayland
     libxkbcommon
-    xorg.libX11
-    xorg.libxcb
+    libx11
+    libxcb
   ];
 in
 stdenv.mkDerivation {
@@ -72,8 +73,8 @@ stdenv.mkDerivation {
     libxcb
     libGL
     vulkan-loader
-    xorg.libX11
-    xorg.libXext
+    libx11
+    libxext
     zlib
     curl
   ];

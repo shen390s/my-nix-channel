@@ -1,17 +1,18 @@
-{ lib, stdenv, fetchurl, autoPatchelfHook, glibc, zlib, xorg ? null }:
+{ lib, stdenv, fetchurl, autoPatchelfHook, glibc, zlib
+, libx11, libxcomposite, libxdamage, libxext, libxfixes, libxrandr }:
 
 let
   pname = "kiro-cli";
-  version = "2.23.0";
+  version = "3.10.2";
 
   srcs = {
     x86_64-linux = fetchurl {
       url = "https://prod.download.cli.kiro.dev/stable/${version}/kirocli-x86_64-linux.tar.gz";
-      hash = "sha256-qZH3PAwB0lvEkW30FEh07PsvsQklaOrnYQluu655boQ=";
+      hash = "sha256-r5mHBBL0De/fgQJKVUZOemhE0ihAzCBvqH7bVS1eItA=";
     };
     aarch64-linux = fetchurl {
       url = "https://prod.download.cli.kiro.dev/stable/${version}/kirocli-aarch64-linux.tar.gz";
-      # TODO: unverified for 2.23.0. flake.nix only builds x86_64-linux, so this
+      # TODO: unverified for 3.10.2. flake.nix only builds x86_64-linux, so this
       # is never evaluated here. Reveal with `nix-prefetch-url <url>` (or a
       # failing build) before enabling aarch64-linux.
       hash = lib.fakeHash;
@@ -27,13 +28,12 @@ in stdenv.mkDerivation {
     glibc
     stdenv.cc.cc.lib
     zlib
-  ] ++ lib.optionals (xorg != null) [
-    xorg.libX11
-    xorg.libXcomposite
-    xorg.libXdamage
-    xorg.libXext
-    xorg.libXfixes
-    xorg.libXrandr
+    libx11
+    libxcomposite
+    libxdamage
+    libxext
+    libxfixes
+    libxrandr
   ];
 
   sourceRoot = ".";
