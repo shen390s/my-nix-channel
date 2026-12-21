@@ -78,6 +78,7 @@ let
   codegraph = callPackage ./pkgs/c/codegraph/package.nix {};
   crush = callPackage ./pkgs/c/crush/package.nix {};
   claude-agent-acp = callPackage ./pkgs/c/claude-agent-acp/package.nix {};
+  texcraft = callPackage ./pkgs/t/texcraft/package.nix {};
   hermes-agent = callPackage ./pkgs/h/hermes-agent/package.nix {
     uv2nix = uv2nix;
     pyproject-nix = pyproject-nix;
@@ -116,6 +117,7 @@ in
   codegraph = codegraph;
   crush = crush;
   claude-agent-acp = claude-agent-acp;
+  texcraft = texcraft;
   hermes-agent = hermes-agent;
   libcello_debug = libcello_debug;
   packcc = packcc_main;
