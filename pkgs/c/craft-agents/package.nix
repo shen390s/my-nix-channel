@@ -2,11 +2,11 @@
 
 let
   pname = "craft-agents";
-  version = "0.12.1";
+  version = "0.16.4";
 
   src = fetchurl {
     url = "https://github.com/craft-ai-agents/craft-agents-oss/releases/download/v${version}/Craft-Agents-${version}-linux-x64.AppImage";
-    hash = "sha256-ihBgEpNfY4s68lMD/J+/UX4F+LVyZVDcIWgzCLJT5H0=";
+    hash = "sha256-933NGX0DVRLKFjnraLT31dp4ZzIuaCzs7uBb6TNIY2E=";
   };
 in appimageTools.wrapType2 {
   inherit pname version src;

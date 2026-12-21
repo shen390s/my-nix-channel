@@ -15,13 +15,13 @@
 
 let
   pname = "kiro-account-manager";
-  version = "1.9.2";
+  version = "1.9.3";
 
   src = fetchFromGitHub {
     owner = "hj01857655";
     repo = "kiro-account-manager";
-    rev = "v1.9.2";
-    hash = "sha256-lU+JL7iM7EWGs5NtJHIbXIeVI+eayi+8vuxCmoNWIXM=";
+    rev = "v1.9.3";
+    hash = "sha256-UVNxLHzf/U1GKbKGsVhfR4aGa0vS+IQ2hv1B3aBN87k=";
   };
 
   frontend = buildNpmPackage {
@@ -32,7 +32,7 @@ let
       cp ${./package-lock.json} package-lock.json
     '';
 
-    npmDepsHash = "sha256-O+uNz/nN+5ZieKoKn82uT2jxG1bGAAdRrQ7PMHlsvHw=";
+    npmDepsHash = "sha256-JKm6T5qVhd7ht4Ii8FuExML+f4FUXNKE4HaGQX9vc9c=";
 
     installPhase = ''
       runHook preInstall
@@ -46,7 +46,7 @@ in rustPlatform.buildRustPackage {
 
   sourceRoot = "${src.name}/src-tauri";
 
-  cargoHash = "sha256-DkBHph3m6+M0t8qLDSwmTIPi7x4v8AQn0ccrNqBydPc=";
+  cargoHash = "sha256-X9IgZiBZSm9tHtovJkM3XS/g9Kg+8MxxOkdxj9UaU0A=";
 
   postPatch = ''
     substituteInPlace tauri.conf.json \

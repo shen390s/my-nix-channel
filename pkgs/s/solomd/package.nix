@@ -21,11 +21,11 @@
 
 stdenv.mkDerivation rec {
   pname = "solomd";
-  version = "4.11.9";
+  version = "5.6.2";
 
   src = fetchurl {
     url = "https://github.com/zhitongblog/solomd/releases/download/v${version}/SoloMD_${version}_amd64.deb";
-    hash = "sha256-zTVgr5PXc5U/qLhN38YDlhUBiBV9Wion1vjS96liwEI=";
+    hash = "sha256-IYhcrfWJVefcyM2YEF4Irt9ybn7OZwNeYnThsWyYG54=";
   };
 
   nativeBuildInputs = [

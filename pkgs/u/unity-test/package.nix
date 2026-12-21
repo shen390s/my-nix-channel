@@ -7,7 +7,7 @@
 
 let
   pname = "unity-test";
-  version = "2.6.1";
+  version = "2.7.0";
   meta = {
     description = "Unity Unit Testing Framework";
     homepage = "https://www.throwtheswitch.org/unity";
@@ -23,7 +23,7 @@ stdenv.mkDerivation (finalAttrs: {
     owner = "ThrowTheSwitch";
     repo = "Unity";
     tag = "v${finalAttrs.version}";
-    hash = "sha256-g0ubq7RxGQmL1R6vz9RIGJpVWYsgrZhsTWSrL1ySEug=";
+    hash = "sha256-9vCVNdu7e1w0AsCwcLOJXI6EXOaO6zG/PmGjcpsCllw=";
   };
 
   nativeBuildInputs = [ cmake ];

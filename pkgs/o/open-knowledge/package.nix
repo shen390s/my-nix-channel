@@ -2,7 +2,7 @@
 
 buildNpmPackage rec {
   pname = "open-knowledge";
-  version = "0.68.12";
+  version = "0.89.23";
 
   # Prebuilt npm package: dist/ is already bundled (tsdown), and dist/native/
   # ships prebuilt NAPI .node binaries for every platform. We only need to
@@ -10,7 +10,7 @@ buildNpmPackage rec {
   # inlined by the bundler (yjs, @napi-rs/keyring, ajv, ...).
   src = fetchurl {
     url = "https://registry.npmjs.org/@inkeep/open-knowledge/-/open-knowledge-${version}.tgz";
-    hash = "sha256-pkAANLc7WyUwh0LxmvoQ/sTvk0jovXs0G7T7pYX94JE=";
+    hash = "sha256-7JW3ILDxU0PXRPwqeOPsgWuxSO1q2OyTPeymb2554MU=";
   };
 
   sourceRoot = ".";
@@ -28,7 +28,7 @@ buildNpmPackage rec {
     cp ${./package-lock.json} package-lock.json
   '';
 
-  npmDepsHash = "sha256-1Pprj5aYzuLJ+Ru3BRojzJQOg6W4+ZNy53DKR7PamRc=";
+  npmDepsHash = "sha256-CRp0Q3xfMqiofFRiFmb7Y+4RObrOjBxDXoW9BA5g+WM=";
 
   nodejs = nodejs_24;
 

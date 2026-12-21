@@ -17,23 +17,23 @@
 }:
 
 let
-  version = "1.11.0";
+  version = "1.42.0";
 
   releases = {
     x86_64-linux = {
       asset = "smolvm-${version}-linux-x86_64.tar.gz";
       root = "smolvm-${version}-linux-x86_64";
-      hash = "sha256-/pYhJteoxejfr1GOCx2X2fvjo53JtHDeVeQMs74aUf0=";
+      hash = "sha256-4irx8l/QnIP2yT5F10f+hTokKMbTCru9Bx6smE6kDuY=";
     };
     aarch64-linux = {
       asset = "smolvm-${version}-linux-arm64.tar.gz";
       root = "smolvm-${version}-linux-arm64";
-      hash = "sha256-XUf3FHmRRMhKQqtIIVbWDaUNXzPPGsDktC4Viv5/PSQ=";
+      hash = "sha256-wlHugSH8jJx08OgFJ8U+NjLoSsKZWJg1s9FWOPqOe7E=";
     };
     aarch64-darwin = {
       asset = "smolvm-${version}-darwin-arm64.tar.gz";
       root = "smolvm-${version}-darwin-arm64";
-      hash = "sha256-xAeLC036+XYgXV006ZvsafvAPj/BOoXEfwHH90rWaiU=";
+      hash = "sha256-f5pMte8jCqBbSPh0DcYII1DHvPQN35l+jND0+/L0HFM=";
     };
   };
 
@@ -68,6 +68,8 @@ stdenv.mkDerivation {
   dontPatchELF = true;
   dontPatchShebangs = true;
   dontStrip = true;
+  # agent-rootfs ships /etc/mtab -> /proc/mounts (valid only at runtime in the guest)
+  dontCheckForBrokenSymlinks = true;
 
   installPhase = ''
     runHook preInstall

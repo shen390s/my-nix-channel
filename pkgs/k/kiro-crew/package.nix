@@ -18,24 +18,24 @@ let
   });
 
   # Pre-built dashboard SPA (built from website/ with `npm ci && npm run build`).
-  # To rebuild: cd into a KiroCrew v0.15.0 checkout, cd website,
+  # To rebuild: cd into a KiroCrew v0.16.1 checkout, cd website,
   # npm ci && npm run build
   # then tar the resulting website/dist (rooted at ./) into
   # pkgs/k/kiro-crew/dashboard.tar.gz.
   dashboard = builtins.path {
-    name = "kirocrew-dashboard-0.15.0";
+    name = "kirocrew-dashboard-0.16.1";
     path = ./dashboard.tar.gz;
   };
 in python.buildPythonApplication rec {
   pname = "kirocrew";
-  version = "0.15.0";
+  version = "0.16.1";
   pyproject = true;
 
   src = fetchFromGitHub {
     owner = "kirodotdev";
     repo = "KiroCrew";
     rev = "v${version}";
-    hash = "sha256-8skcoznOQDxISEYZ3TKxWyrzPHpDvmrLk8dQqftxRz8=";
+    hash = "sha256-Qlf0pECJvP0FuYnWHzHT0V5uCwOoaXkbo1cEG49PRdA=";
   };
 
   build-system = [
@@ -73,6 +73,7 @@ in python.buildPythonApplication rec {
     python.tzdata
     python.olefile
     python.publicsuffixlist
+    python.tqdm
     python.opentelemetry-exporter-otlp-proto-http
   ];
 

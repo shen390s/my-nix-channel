@@ -2,16 +2,16 @@
 
 let
   pname = "crush";
-  version = "0.91.2";
+  version = "1.1.0";
 
   srcs = {
     x86_64-linux = fetchurl {
       url = "https://github.com/charmbracelet/crush/releases/download/v${version}/crush_${version}_Linux_x86_64.tar.gz";
-      hash = "sha256-Il6zmt/2VBkPsdGvtMKKaKOeg5fkR3mJYDXo+7Xx3hY=";
+      hash = "sha256-JAwPBjXygXQytX6d7NuztV4U/QcWrlHCW3FlmTpCM7k=";
     };
     aarch64-linux = fetchurl {
       url = "https://github.com/charmbracelet/crush/releases/download/v${version}/crush_${version}_Linux_arm64.tar.gz";
-      hash = "sha256-ueuBebuKm4Kg/IfP8EcMghr9N4n1cKki5hzdvjttZKI=";
+      hash = "sha256-kcOGoj7mRCDsdy8j8Ns7IsaWSjGGWVsa/awnA1AGOdI=";
     };
   };
 in stdenv.mkDerivation {

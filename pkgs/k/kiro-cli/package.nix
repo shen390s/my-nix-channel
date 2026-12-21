@@ -3,16 +3,16 @@
 
 let
   pname = "kiro-cli";
-  version = "3.10.2";
+  version = "3.13.0";
 
   srcs = {
     x86_64-linux = fetchurl {
       url = "https://prod.download.cli.kiro.dev/stable/${version}/kirocli-x86_64-linux.tar.gz";
-      hash = "sha256-r5mHBBL0De/fgQJKVUZOemhE0ihAzCBvqH7bVS1eItA=";
+      hash = "sha256-16RQfmIe0pW+iIwjtREH0dLx7I5eGyIaWfrXw+mHrBU=";
     };
     aarch64-linux = fetchurl {
       url = "https://prod.download.cli.kiro.dev/stable/${version}/kirocli-aarch64-linux.tar.gz";
-      # TODO: unverified for 3.10.2. flake.nix only builds x86_64-linux, so this
+      # TODO: unverified for 3.13.0. flake.nix only builds x86_64-linux, so this
       # is never evaluated here. Reveal with `nix-prefetch-url <url>` (or a
       # failing build) before enabling aarch64-linux.
       hash = lib.fakeHash;

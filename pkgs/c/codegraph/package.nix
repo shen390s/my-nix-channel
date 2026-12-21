@@ -2,16 +2,16 @@
 
 let
   pname = "codegraph";
-  version = "1.6.0";
+  version = "1.6.7";
 
   srcs = {
     x86_64-linux = fetchurl {
       url = "https://github.com/colbymchenry/codegraph/releases/download/v${version}/codegraph-linux-x64.tar.gz";
-      hash = "sha256-3jOR957UJiLZN+bNW3ZCp+qLt9FHNgfoC4ebpz7yFrA=";
+      hash = "sha256-VZEL74BTmXxf/QIk6H1lQ6SY8K16wyBFj7M99mIhehY=";
     };
     aarch64-linux = fetchurl {
       url = "https://github.com/colbymchenry/codegraph/releases/download/v${version}/codegraph-linux-arm64.tar.gz";
-      hash = "sha256-bck1p7jxph5oileLmOo0aA6y4217kdsHnWT0AR8aZo8=";
+      hash = "sha256-uWXPUhBsLWlJmbYwAmdBRvVP1YL2AMxK/ICMORvhtak=";
     };
   };
 in stdenv.mkDerivation {

@@ -8,16 +8,16 @@
 
 rustPlatform.buildRustPackage {
   pname = "llmfit";
-  version = "1.1.10";
+  version = "1.1.26";
 
   src = fetchFromGitHub {
     owner = "AlexsJones";
     repo = "llmfit";
-    rev = "v1.1.10";
-    hash = "sha256-i7eYn7g664dDtaBAeh9Y8yIDLy6tWPKXIWDrD4Drajg=";
+    rev = "v1.1.26";
+    hash = "sha256-KCoqr3N912EFLCQ5b4U79M30Qx1InW3cdG4u2cXBmT4=";
   };
 
-  cargoHash = "sha256-1lK/zNcSei/DRInfl2I3EanmuXk0LqRVyFF7G3bJPXU=";
+  cargoHash = "sha256-a3K78oCiPApVwLpybqN9nq5s2o7ywMAGWP6XtGChk5M=";
 
   nativeBuildInputs = [ pkg-config ];
   buildInputs = [ openssl ];
