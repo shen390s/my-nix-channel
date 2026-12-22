@@ -79,6 +79,7 @@ let
   crush = callPackage ./pkgs/c/crush/package.nix {};
   claude-agent-acp = callPackage ./pkgs/c/claude-agent-acp/package.nix {};
   texcraft = callPackage ./pkgs/t/texcraft/package.nix {};
+  retex = callPackage ./pkgs/r/retex/package.nix {};
   hermes-agent = callPackage ./pkgs/h/hermes-agent/package.nix {
     uv2nix = uv2nix;
     pyproject-nix = pyproject-nix;
@@ -118,6 +119,7 @@ in
   crush = crush;
   claude-agent-acp = claude-agent-acp;
   texcraft = texcraft;
+  retex = retex;
   hermes-agent = hermes-agent;
   libcello_debug = libcello_debug;
   packcc = packcc_main;
