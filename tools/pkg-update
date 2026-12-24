@@ -1,0 +1,670 @@
+#!/usr/bin/env python3
+"""pkg-update: check and upgrade packages of this Nix channel.
+
+  tools/pkg-update --check  [PKG ...]     show current vs latest upstream version
+  tools/pkg-update --update [PKG ...]     bump version + hashes, then `nix build`
+  tools/pkg-update --trial  [PKG ...]     try an upgrade (changes, build, smoke test), then
+                                          restore the files: decide before running --update
+  tools/pkg-update --list                 list the packages the tool knows
+
+Without PKG, --check looks at every known package and --update upgrades every
+outdated one. Only the Python standard library is needed; `nix` must be on PATH.
+
+What --update does for one package:
+  1. rewrites `version` (and literal `rev`/`tag` containing the old version)
+  2. recomputes every fetch hash (fetchurl / fetchzip / fetchFromGitHub) with
+     `nix store prefetch-file`
+  3. recomputes cargoHash / npmDepsHash / vendorHash by building with
+     placeholder hashes and reading the `got:` value
+  4. runs `nix build .#<attr> --no-link` as verification
+If any step fails the package files are restored (use --keep-failed to keep them).
+"""
+import argparse
+import base64
+import concurrent.futures as cf
+import json
+import os
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.error
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# Package data lives next to the package in pkgs/<x>/<name>/meta.json: version,
+# description/homepage/license, per-source url/hash, dependency hashes, and an
+# "update" object telling this tool where upstream is:
+#   "update": {"src": ["github", "owner/repo"], ...}
+# package.nix reads the file with builtins.fromJSON, so this tool edits JSON and
+# never has to patch Nix code. (Packages not yet migrated keep an update.json
+# holding just the "update" object and are patched in package.nix with regexes.)
+# Source kinds: github, gitlab, npm, kiro-cli, github-tags, github-commit.
+# Optional keys:
+#   attr         flake attr when it differs from the directory name
+#   version_idx  which `version = "..."` line is the package version (default 0)
+#   skip_fetch   indexes of fetch hashes that must not be recomputed
+#   urls         explicit URL templates ({v}) for the fetch hashes, in file order
+#   lock         "npm": regenerate package.json/package-lock.json from the registry tarball
+#   note         printed after a successful update
+# A package directory without update.json is not tracked (see --list).
+
+
+def load_sources():
+    src, untracked = {}, []
+    base = os.path.join(ROOT, "pkgs")
+    for letter in sorted(os.listdir(base)):
+        for name in sorted(os.listdir(os.path.join(base, letter))):
+            d = os.path.join(base, letter, name)
+            if not os.path.exists(os.path.join(d, "package.nix")):
+                continue
+            meta = os.path.join(d, "meta.json")
+            legacy = os.path.join(d, "update.json")
+            cfg = None
+            if os.path.exists(meta):
+                cfg = dict(json.load(open(meta)).get("update") or {})
+                cfg["json"] = True
+            elif os.path.exists(legacy):
+                cfg = json.load(open(legacy))
+            if cfg is not None and "src" in cfg:
+                cfg["src"] = tuple(cfg["src"]) if len(cfg["src"]) == 2 else (cfg["src"][0], None)
+                cfg["dir"] = f"{letter}/{name}"
+                src[name] = cfg
+            else:
+                untracked.append(name)
+    return src, untracked
+
+
+SOURCES, UNTRACKED = load_sources()
+
+DEP_HASH_KEYS = ("cargoHash", "npmDepsHash", "vendorHash")
+FETCH_HASH_RE = re.compile(r'(?<![A-Za-z])(hash|sha256)(\s*=\s*)"([^"]+)"')
+DEP_HASH_RE = re.compile(r'\b(%s)(\s*=\s*)"([^"]+)"' % "|".join(DEP_HASH_KEYS))
+
+
+class Fail(Exception):
+    pass
+
+
+# --------------------------------------------------------------------------
+# upstream lookup
+# --------------------------------------------------------------------------
+def http_json(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "pkg-update", "Accept": "application/json"})
+    tok = os.environ.get("GITHUB_TOKEN")
+    if tok and "api.github.com" in url:
+        req.add_header("Authorization", f"Bearer {tok}")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise Fail(f"{url}: HTTP {e.code}")
+    except Exception as e:  # network, proxy, timeout
+        raise Fail(f"{url}: {e}")
+
+
+def strip_v(tag):
+    return re.sub(r"^[vV]", "", tag)
+
+
+def latest_upstream(src):
+    """Return (version, extra) for the newest stable upstream release."""
+    kind, arg = src
+    if kind == "github":
+        d = http_json(f"https://api.github.com/repos/{arg}/releases/latest")
+        if not d or not d.get("tag_name"):
+            raise Fail("no stable release upstream")
+        return strip_v(d["tag_name"])
+    if kind == "gitlab":
+        d = http_json(f"https://gitlab.com/api/v4/projects/{arg}/releases?per_page=1")
+        if not d:
+            raise Fail("no release upstream")
+        return strip_v(d[0]["tag_name"])
+    if kind == "npm":
+        d = http_json("https://registry.npmjs.org/" + arg.replace("/", "%2F") + "/latest")
+        if not d:
+            raise Fail("not found on npm")
+        return d["version"]
+    if kind == "kiro-cli":
+        d = http_json("https://prod.download.cli.kiro.dev/stable/latest/manifest.json")
+        if not d:
+            raise Fail("manifest not found")
+        return d["version"]
+    if kind == "github-tags":
+        d = http_json(f"https://api.github.com/repos/{arg}/tags?per_page=100")
+        vs = [strip_v(t["name"]) for t in d or [] if re.fullmatch(r"[vV]?\d+(\.\d+)*", t["name"])]
+        if not vs:
+            raise Fail("no version tags")
+        return max(vs, key=vkey)
+    if kind == "github-commit":
+        d = http_json(f"https://api.github.com/repos/{arg}/commits/main")
+        if not d:
+            raise Fail("no commits")
+        return d["sha"]
+    raise Fail(f"unknown source kind {kind}")
+
+
+def vkey(v):
+    return tuple(int(x) for x in re.findall(r"\d+", v))
+
+
+# --------------------------------------------------------------------------
+# package.nix parsing
+# --------------------------------------------------------------------------
+def pkg_file(cfg):
+    return os.path.join(ROOT, "pkgs", cfg["dir"], "meta.json" if cfg.get("json") else "package.nix")
+
+
+def current_version(cfg, text):
+    kind = cfg["src"][0]
+    if cfg.get("json"):
+        return json.loads(text)["version"]
+    if kind == "github-commit":
+        m = re.search(r'\brev\s*=\s*"([0-9a-f]{40})"', text)
+        if not m:
+            raise Fail("no pinned commit found")
+        return m.group(1)
+    ms = re.findall(r'^\s*version\s*=\s*"([^"]+)"', text, re.M)
+    idx = cfg.get("version_idx", 0)
+    if len(ms) <= idx:
+        raise Fail("version not found in package.nix")
+    return ms[idx]
+
+
+def is_newer(cur, new):
+    if cur == new:
+        return False
+    if re.fullmatch(r"[0-9a-f]{40}", cur) and re.fullmatch(r"[0-9a-f]{40}", new):
+        return True  # commit pins: any different upstream commit is newer
+    try:
+        return vkey(new) > vkey(cur)
+    except Exception:
+        return True
+
+
+def expand(s, version):
+    s = s.replace("${version}", version).replace("${finalAttrs.version}", version)
+    if "${" in s:
+        raise Fail(f"cannot expand {s!r}; add a `urls` override for this package")
+    return s
+
+
+def fetch_targets(text, version, cfg):
+    """List of (span_of_hash_value, url, unpack, algo) for every fetch hash."""
+    out = []
+    for m in FETCH_HASH_RE.finditer(text):
+        val = m.group(3)
+        if not re.match(r"sha(256|512)-", val):
+            continue
+        before = text[: m.start()]
+        fm = list(re.finditer(r"(fetchurl|fetchzip|fetchFromGitHub)\s*\{", before))
+        out.append({"span": m.span(3), "old": val, "fn": fm[-1].group(1) if fm else None,
+                    "block": before[fm[-1].start():] if fm else ""})
+    skip = set(cfg.get("skip_fetch", []))
+    res = []
+    urls = cfg.get("urls")
+    for i, t in enumerate(out):
+        if i in skip:
+            continue
+        algo = t["old"].split("-")[0]
+        if urls:
+            if i >= len(urls):
+                raise Fail("more fetch hashes than `urls` entries")
+            url, unpack = urls[i].replace("{v}", version), False
+        else:
+            blk, fn = t["block"], t["fn"]
+            if fn == "fetchFromGitHub":
+                o = re.search(r'owner\s*=\s*"([^"]+)"', blk)
+                r = re.search(r'repo\s*=\s*"([^"]+)"', blk)
+                v = re.search(r'\b(?:rev|tag)\s*=\s*"([^"]+)"', blk)
+                if v:
+                    rev = expand(v.group(1), version)
+                elif cfg["src"][0] == "github-commit" and "inherit rev" in blk:
+                    rev = version
+                else:
+                    raise Fail("cannot read rev of fetchFromGitHub")
+                if not (o and r):
+                    raise Fail("cannot read owner/repo of fetchFromGitHub")
+                url, unpack = f"https://github.com/{o.group(1)}/{r.group(1)}/archive/{rev}.tar.gz", True
+            elif fn in ("fetchurl", "fetchzip"):
+                u = re.search(r'url\s*=\s*"([^"]+)"', blk)
+                if not u:
+                    raise Fail("cannot read url")
+                url, unpack = expand(u.group(1), version), fn == "fetchzip"
+            else:
+                raise Fail("hash line outside a known fetch function; add `urls`/`skip_fetch`")
+        res.append({"span": t["span"], "url": url, "unpack": unpack, "algo": algo})
+    return res
+
+
+def prefetch(url, unpack, algo):
+    cmd = ["nix", "store", "prefetch-file", "--json", "--hash-type", algo]
+    if unpack:
+        cmd.append("--unpack")
+    cmd.append(url)
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    if p.returncode != 0:
+        raise Fail(f"prefetch failed for {url}:\n{p.stderr.strip()[-600:]}")
+    return json.loads(p.stdout)["hash"]
+
+
+# --------------------------------------------------------------------------
+# build helpers
+# --------------------------------------------------------------------------
+def nix_env():
+    env = dict(os.environ)
+    env["NIXPKGS_ALLOW_UNFREE"] = "1"
+    return env
+
+
+_attrs = None
+
+
+def flake_attrs():
+    global _attrs
+    if _attrs is None:
+        p = subprocess.run(
+            ["nix", "eval", "--impure", "--json", ".#packages.x86_64-linux", "--apply", "builtins.attrNames"],
+            cwd=ROOT, capture_output=True, text=True, env=nix_env())
+        _attrs = set(json.loads(p.stdout)) if p.returncode == 0 else set()
+    return _attrs
+
+
+def nix_build(attr, extra):
+    cmd = ["nix", "build", "--impure", f".#{attr}", "--no-link", "--print-out-paths", "-L"] + extra
+    p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, env=nix_env())
+    return p.returncode, p.stdout + p.stderr, p.stdout.strip().splitlines()[-1:]
+
+
+def fake_hash(i):
+    return "sha256-" + base64.b64encode(bytes([i + 1]) * 32).decode()
+
+
+# --------------------------------------------------------------------------
+# commands
+# --------------------------------------------------------------------------
+def check_one(name):
+    cfg = SOURCES[name]
+    try:
+        cur = current_version(cfg, open(pkg_file(cfg)).read())
+        new = latest_upstream(cfg["src"])
+    except Fail as e:
+        return {"name": name, "status": "error", "msg": str(e)}
+    st = "outdated" if is_newer(cur, new) else "ok"
+    return {"name": name, "current": cur, "latest": new, "status": st}
+
+
+def short(v):
+    return v[:10] if re.fullmatch(r"[0-9a-f]{40}", v) else v
+
+
+def cmd_check(names, as_json):
+    with cf.ThreadPoolExecutor(8) as ex:
+        res = list(ex.map(check_one, names))
+    if as_json:
+        print(json.dumps(res, indent=2))
+    else:
+        w = max(len(n) for n in names)
+        for r in res:
+            if r["status"] == "error":
+                print(f"{r['name']:<{w}}  ERROR     {r['msg']}")
+            else:
+                mark = "UPDATE " if r["status"] == "outdated" else "ok     "
+                print(f"{r['name']:<{w}}  {mark}   {short(r['current'])} -> {short(r['latest'])}"
+                      if r["status"] == "outdated" else
+                      f"{r['name']:<{w}}  {mark}   {short(r['current'])}")
+        n = sum(r["status"] == "outdated" for r in res)
+        print(f"\n{n} of {len(res)} packages can be upgraded.")
+    return res
+
+
+def npm_lock(cfg, version, pkgdir):
+    pkg = cfg["src"][1]
+    base = pkg.split("/")[-1]
+    url = f"https://registry.npmjs.org/{pkg}/-/{base}-{version}.tgz"
+    with tempfile.TemporaryDirectory() as td:
+        tgz = os.path.join(td, "p.tgz")
+        urllib.request.urlretrieve(url, tgz)
+        with tarfile.open(tgz) as t:
+            data = t.extractfile("package/package.json").read()
+    open(os.path.join(pkgdir, "package.json"), "wb").write(data)
+    lock = os.path.join(pkgdir, "package-lock.json")
+    if os.path.exists(lock):
+        os.remove(lock)
+    p = subprocess.run(["nix", "shell", "nixpkgs#nodejs", "-c", "npm", "install",
+                        "--package-lock-only", "--ignore-scripts"], cwd=pkgdir, capture_output=True, text=True)
+    if p.returncode != 0:
+        raise Fail("npm lock generation failed:\n" + p.stderr[-600:])
+    subprocess.run(["git", "add", "package.json", "package-lock.json"], cwd=pkgdir)
+
+
+def source_url(src, version):
+    if "url" in src:
+        return src["url"].replace("{version}", version), bool(src.get("unpack"))
+    rev = (src.get("rev") or src.get("tag")).replace("{version}", version)
+    return f"https://github.com/{src['owner']}/{src['repo']}/archive/{rev}.tar.gz", True
+
+
+def update_json(name, cfg, args, version=None):
+    path = pkg_file(cfg)
+    pkgdir = os.path.dirname(path)
+    meta = json.load(open(path))
+    cur = meta["version"]
+    new = version or latest_upstream(cfg["src"])
+    if not version and not is_newer(cur, new):
+        print(f"{name}: already at {cur}")
+        return True
+    print(f"{name}: {short(cur)} -> {short(new)}" + ("  (trial)" if args.trial else ""))
+    changes_summary(cfg, cur, new)
+
+    backup = {}
+    for fn in ("meta.json", "package.json", "package-lock.json"):
+        fp = os.path.join(pkgdir, fn)
+        if os.path.isfile(fp):
+            backup[fp] = open(fp, "rb").read()
+
+    def save():
+        with open(path, "w") as f:
+            json.dump(meta, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+
+    try:
+        meta["version"] = new
+        skip = set(cfg.get("skip_fetch", []))
+        for key, src in meta.get("sources", {}).items():
+            if key in skip or src.get("fixed") or src.get("hash") is None:
+                continue
+            url, unpack = source_url(src, new)
+            print(f"  prefetch {url}")
+            src["hash"] = prefetch(url, unpack, src["hash"].split("-")[0])
+        if cfg.get("lock") == "npm":
+            print("  regenerating package.json / package-lock.json")
+            save()
+            npm_lock(cfg, new, pkgdir)
+        deps = {k: v for k, v in meta.get("depHashes", {}).items() if v is not None}
+        meta["depHashes"] = {**meta.get("depHashes", {}), **deps}
+        fakes = {}
+        for i, k in enumerate(deps):
+            fakes[fake_hash(i)] = k
+            meta["depHashes"][k] = fake_hash(i)
+        save()
+        subprocess.run(["git", "add", "meta.json"], cwd=pkgdir)
+
+        attr = cfg.get("attr", name)
+        buildable = attr in flake_attrs()
+        extra = shlex_split(args.nix_args)
+        if deps:
+            if not buildable:
+                raise Fail(f"attr {attr!r} is not exported by the flake; cannot compute {', '.join(deps)}")
+            for _ in range(len(deps) + 2):
+                rc, out, _o = nix_build(attr, extra)
+                if rc == 0:
+                    break
+                m = re.search(r"specified:\s+(sha256-\S+)\s+got:\s+(sha256-\S+)", out)
+                if not m or m.group(1) not in fakes:
+                    raise Fail("build failed:\n" + out[-1500:])
+                print(f"  {fakes[m.group(1)]} = {m.group(2)}")
+                meta["depHashes"][fakes[m.group(1)]] = m.group(2)
+                save()
+            else:
+                raise Fail("could not resolve dependency hashes")
+        if args.no_build:
+            print("  build skipped (--no-build)")
+        elif not buildable:
+            print(f"  attr {attr!r} is not exported by the flake: build skipped")
+        else:
+            print(f"  nix build .#{attr}")
+            rc, out, outs = nix_build(attr, extra)
+            if rc != 0:
+                raise Fail("build failed:\n" + out[-2000:])
+            if args.trial and outs:
+                smoke_test(cfg, name, outs[0])
+        print(f"  OK: {name} {short(new)}")
+        if cfg.get("note"):
+            print(f"  note: {cfg['note']}")
+        if args.trial:
+            for fp, data in backup.items():
+                open(fp, "wb").write(data)
+            subprocess.run(["git", "add", "meta.json"], cwd=pkgdir)
+            print(f"  trial PASSED, files restored. Apply with: tools/pkg-update --update {name}")
+        return True
+    except Exception as e:
+        print(f"  FAILED: {e}")
+        if args.trial or not args.keep_failed:
+            for fp, data in backup.items():
+                open(fp, "wb").write(data)
+            subprocess.run(["git", "add", "meta.json"], cwd=pkgdir)
+            print("  files restored" + (" (trial FAILED: do not upgrade yet)" if args.trial else ""))
+        else:
+            print("  files kept (--keep-failed)")
+        return False
+
+
+def update_one(name, args, version=None):
+    cfg = SOURCES[name]
+    if cfg.get("json"):
+        return update_json(name, cfg, args, version)
+    path = pkg_file(cfg)
+    pkgdir = os.path.dirname(path)
+    kind = cfg["src"][0]
+    text = open(path).read()
+    cur = current_version(cfg, text)
+    new = version or latest_upstream(cfg["src"])
+    if not version and not is_newer(cur, new):
+        print(f"{name}: already at {cur}")
+        return True
+    print(f"{name}: {short(cur)} -> {short(new)}" + ("  (trial)" if args.trial else ""))
+    changes_summary(cfg, cur, new)
+
+    backup = {}
+    for fn in os.listdir(pkgdir):
+        fp = os.path.join(pkgdir, fn)
+        if os.path.isfile(fp) and fn in ("package.nix", "package.json", "package-lock.json"):
+            backup[fp] = open(fp, "rb").read()
+    try:
+        # 1. version strings
+        lines = text.split("\n") if kind != "github-commit" else []
+        seen = -1
+        if kind == "github-commit":
+            text = text.replace(cur, new)
+        for i, ln in enumerate(lines):
+            m = re.match(r'^(\s*version\s*=\s*)"([^"]+)"(.*)$', ln)
+            if m:
+                seen += 1
+                if seen == cfg.get("version_idx", 0):
+                    lines[i] = f'{m.group(1)}"{new}"{m.group(3)}'
+                continue
+            m = re.match(r'^(\s*(?:rev|tag)\s*=\s*)"([^"$]*)"(.*)$', ln)
+            if m and cur in m.group(2):
+                lines[i] = f'{m.group(1)}"{m.group(2).replace(cur, new)}"{m.group(3)}'
+        if lines:
+            text = "\n".join(lines)
+
+        # 2. fetch hashes (recompute right to left so spans stay valid)
+        targets = fetch_targets(text, new, cfg)
+        hashes = []
+        for t in targets:
+            print(f"  prefetch {t['url']}")
+            hashes.append(prefetch(t["url"], t["unpack"], t["algo"]))
+        for t, h in sorted(zip(targets, hashes), key=lambda x: -x[0]["span"][0]):
+            s, e = t["span"]
+            text = text[:s] + h + text[e:]
+
+        # lock files
+        if cfg.get("lock") == "npm":
+            print("  regenerating package.json / package-lock.json")
+            npm_lock(cfg, new, pkgdir)
+
+        # 3. dependency hashes via placeholder builds
+        deps = list(DEP_HASH_RE.finditer(text))
+        fakes = {}
+        for i, m in reversed(list(enumerate(deps))):
+            fakes[fake_hash(i)] = m.group(1)
+            s, e = m.span(3)
+            text = text[:s] + fake_hash(i) + text[e:]
+        open(path, "w").write(text)
+
+        attr = cfg.get("attr", name)
+        buildable = attr in flake_attrs()
+        extra = shlex_split(args.nix_args)
+        if deps:
+            if not buildable:
+                raise Fail(f"attr {attr!r} is not exported by the flake; cannot compute {', '.join(fakes.values())}")
+            for _ in range(len(deps) + 2):
+                rc, out, _ = nix_build(attr, extra)
+                if rc == 0:
+                    break
+                m = re.search(r"specified:\s+(sha256-\S+)\s+got:\s+(sha256-\S+)", out)
+                if not m or m.group(1) not in fakes:
+                    raise Fail("build failed:\n" + out[-1500:])
+                print(f"  {fakes[m.group(1)]} = {m.group(2)}")
+                text = open(path).read().replace(m.group(1), m.group(2), 1)
+                open(path, "w").write(text)
+            else:
+                raise Fail("could not resolve dependency hashes")
+        else:
+            open(path, "w").write(text)
+
+        # 4. verification build
+        if args.no_build:
+            print("  build skipped (--no-build)")
+        elif not buildable:
+            print(f"  attr {attr!r} is not exported by the flake: build skipped")
+        else:
+            print(f"  nix build .#{attr}")
+            rc, out, outs = nix_build(attr, extra)
+            if rc != 0:
+                raise Fail("build failed:\n" + out[-2000:])
+            if args.trial and outs:
+                smoke_test(cfg, name, outs[0])
+        print(f"  OK: {name} {short(new)}")
+        if cfg.get("note"):
+            print(f"  note: {cfg['note']}")
+        if args.trial:
+            for fp, data in backup.items():
+                open(fp, "wb").write(data)
+            print(f"  trial PASSED, files restored. Apply with: tools/pkg-update --update {name}")
+        return True
+    except Exception as e:
+        print(f"  FAILED: {e}")
+        if args.trial:
+            for fp, data in backup.items():
+                open(fp, "wb").write(data)
+            print("  trial FAILED, files restored: do not upgrade yet")
+        elif args.keep_failed:
+            print("  files kept (--keep-failed)")
+        else:
+            for fp, data in backup.items():
+                open(fp, "wb").write(data)
+            print("  package files restored")
+        return False
+
+
+def changes_summary(cfg, cur, new):
+    kind, repo = cfg["src"]
+    if kind == "github-commit":
+        base, head = cur, new
+    elif kind == "github":
+        base, head = "v" + cur, "v" + new
+    else:
+        return
+    try:
+        d = http_json(f"https://api.github.com/repos/{repo}/compare/{base}...{head}")
+    except Fail:
+        d = None
+    if not d:
+        print("  (no upstream comparison available)")
+        return
+    cs = d.get("commits", [])
+    print(f"  upstream: {d.get('ahead_by', len(cs))} commits, {len(d.get('files', []))} files changed")
+    for c in cs[-12:]:
+        print("    - " + c["commit"]["message"].split("\n")[0][:100])
+    if len(cs) > 12:
+        print(f"    ... and {len(cs) - 12} earlier commits")
+    print(f"  compare: https://github.com/{repo}/compare/{base}...{head}")
+
+
+def smoke_test(cfg, name, out):
+    """Run the built binary with --version (fall back to --help)."""
+    exe = cfg.get("smoke")
+    bindir = os.path.join(out, "bin")
+    if not exe:
+        names = sorted(os.listdir(bindir)) if os.path.isdir(bindir) else []
+        if not names:
+            print("  smoke test: no binaries in bin/, skipped")
+            return
+        exe = name if name in names else names[0]
+    for flag in ("--version", "--help"):
+        try:
+            p = subprocess.run([os.path.join(bindir, exe), flag], capture_output=True, text=True, timeout=90)
+        except Exception as e:
+            print(f"  smoke test: {exe} {flag}: {e}")
+            continue
+        if p.returncode == 0:
+            first = (p.stdout or p.stderr).strip().split("\n")[0][:100]
+            print(f"  smoke test OK: {exe} {flag} -> {first}")
+            return
+        print(f"  smoke test: {exe} {flag} exited {p.returncode}")
+    raise Fail(f"smoke test failed for {exe}")
+
+
+def shlex_split(s):
+    import shlex
+    return shlex.split(s or "")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    g = ap.add_mutually_exclusive_group(required=True)
+    g.add_argument("--check", action="store_true", help="show packages with a newer upstream version")
+    g.add_argument("--update", action="store_true", help="upgrade packages (version, hashes, nix build)")
+    g.add_argument("--trial", action="store_true", help="try an upgrade, report, restore files")
+    g.add_argument("--list", action="store_true", help="list known packages")
+    ap.add_argument("packages", nargs="*", metavar="PKG")
+    ap.add_argument("--json", action="store_true", help="--check: JSON output")
+    ap.add_argument("--version", help="--update: use this version instead of the latest (one package)")
+    ap.add_argument("--no-build", action="store_true", help="--update: skip the verification nix build")
+    ap.add_argument("--keep-failed", action="store_true", help="--update: keep edited files when a step fails")
+    ap.add_argument("--nix-args", default="", help='extra args for nix build, e.g. "--builders \'\'"')
+    args = ap.parse_args()
+
+    if args.list:
+        for n, c in SOURCES.items():
+            print(f"{n:<22} {c['src'][0]:<12} {c['src'][1] or ''}")
+        if UNTRACKED:
+            print("\nnot tracked for updates (no update entry in meta.json): " + ", ".join(UNTRACKED))
+        return 0
+    unknown = [p for p in args.packages if p not in SOURCES]
+    if unknown:
+        print("unknown package(s): " + ", ".join(unknown) + "  (see --list)", file=sys.stderr)
+        return 2
+    names = args.packages or list(SOURCES)
+
+    if args.check:
+        res = cmd_check(names, args.json)
+        return 1 if any(r["status"] == "error" for r in res) else 0
+
+    args.update = args.update or args.trial
+    if args.version and len(names) != 1:
+        print("--version needs exactly one package", file=sys.stderr)
+        return 2
+    if not args.packages:
+        res = cmd_check(names, False)
+        names = [r["name"] for r in res if r["status"] == "outdated"]
+        print()
+    ok = True
+    for n in names:
+        try:
+            ok = update_one(n, args, args.version) and ok
+        except Fail as e:
+            print(f"{n}: FAILED: {e}")
+            ok = False
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

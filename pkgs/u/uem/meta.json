@@ -1,0 +1,13 @@
+{
+  "version": "0.1",
+  "description": "Universal Emacs Manager",
+  "homepage": "https://github.com/shen390s/uem",
+  "sources": {
+    "src": {
+      "owner": "shen390s",
+      "repo": "uem",
+      "rev": "develop",
+      "hash": "sha256-eJLW07i79zpLjiViL+T8IXQcmupxicXR1kOnqC/8oAg="
+    }
+  }
+}

@@ -1,20 +1,20 @@
 { lib, appimageTools, fetchurl }:
 
 let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+  inherit (info) version;
   pname = "craft-agents";
-  version = "0.16.4";
 
   src = fetchurl {
-    url = "https://github.com/craft-ai-agents/craft-agents-oss/releases/download/v${version}/Craft-Agents-${version}-linux-x64.AppImage";
-    hash = "sha256-933NGX0DVRLKFjnraLT31dp4ZzIuaCzs7uBb6TNIY2E=";
+    url = lib.replaceStrings [ "{version}" ] [ version ] info.sources.src.url;
+    inherit (info.sources.src) hash;
   };
 in appimageTools.wrapType2 {
   inherit pname version src;
 
   meta = {
-    description = "Agent-native AI assistant built on Claude and Pi SDKs";
-    homepage = "https://github.com/craft-ai-agents/craft-agents-oss";
-    license = lib.licenses.asl20;
+    inherit (info) description homepage;
+    license = lib.licenses.${info.license};
     mainProgram = "craft-agents";
     platforms = [ "x86_64-linux" ];
   };

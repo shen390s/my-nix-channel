@@ -4,13 +4,17 @@
   fetchurl,
 }:
 
-stdenv.mkDerivation rec {
+let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+  s = info.sources.src;
+in
+stdenv.mkDerivation {
   pname = "my-ttf-fonts";
-  version = "1.0";
+  inherit (info) version;
 
   src = fetchurl {
-    url = "https://vcs.shenrs.eu/rshen/fonts/archive/v${version}.tar.gz";
-    hash = "sha256-Rb7teWLrmuDHJ5CXX83Y5l1/V7IG9AXtHN4y27nk+6w=";
+    url = lib.replaceStrings [ "{version}" ] [ info.version ] s.url;
+    inherit (s) hash;
   };
 
   unpackPhase = ''
@@ -28,10 +32,9 @@ stdenv.mkDerivation rec {
     fi
   '';
 
-  meta = with lib; {
-    description = "Some true type fonts";
-    homepage = "https://vcs.shenrs.eu/rshen/fonts";
-    license = licenses.bsd3;
-    platforms = platforms.unix;
+  meta = {
+    inherit (info) description homepage;
+    license = lib.licenses.${info.license};
+    platforms = lib.platforms.unix;
   };
 }

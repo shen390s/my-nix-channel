@@ -1,0 +1,29 @@
+{
+  "version": "3.0.28",
+  "description": "SeaDrive daemon with FUSE interface for Seafile",
+  "homepage": "https://github.com/haiwen/seadrive-fuse",
+  "license": "agpl3Only",
+  "sources": {
+    "src": {
+      "owner": "haiwen",
+      "repo": "seadrive-fuse",
+      "rev": "v{version}",
+      "hash": "sha256-tSwvfM6TNl7UfyWCtVoFLJvwx+/aXjwGF7RC97S1teI="
+    },
+    "libfuse2": {
+      "url": "https://github.com/libfuse/libfuse/releases/download/fuse-2.9.9/fuse-2.9.9.tar.gz",
+      "hash": "sha256-0OadXWCMwi/0hDeRrQl/VU3TJUDdyb7XY4zG/qfBtLU=",
+      "fixed": true
+    }
+  },
+  "update": {
+    "src": [
+      "github",
+      "haiwen/seadrive-fuse"
+    ],
+    "version_idx": 1,
+    "skip_fetch": [
+      0
+    ]
+  }
+}

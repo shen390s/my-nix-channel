@@ -1,0 +1,19 @@
+{
+  "version": "3.13.0",
+  "description": "Kiro CLI - agentic AI coding assistant for the terminal",
+  "homepage": "https://kiro.dev/cli/",
+  "license": "unfree",
+  "sources": {
+    "x86_64-linux": {
+      "url": "https://prod.download.cli.kiro.dev/stable/{version}/kirocli-x86_64-linux.tar.gz",
+      "hash": "sha256-16RQfmIe0pW+iIwjtREH0dLx7I5eGyIaWfrXw+mHrBU="
+    },
+    "aarch64-linux": {
+      "url": "https://prod.download.cli.kiro.dev/stable/{version}/kirocli-aarch64-linux.tar.gz",
+      "hash": null
+    }
+  },
+  "update": {
+    "src": ["kiro-cli", null]
+  }
+}

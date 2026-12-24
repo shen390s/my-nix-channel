@@ -1,0 +1,18 @@
+{
+  "version": "0.16.1",
+  "description": "Kiro Crew - persistent AI development workspace that self-improves across sessions",
+  "homepage": "https://github.com/kirodotdev/KiroCrew",
+  "license": "asl20",
+  "sources": {
+    "src": {
+      "owner": "kirodotdev",
+      "repo": "KiroCrew",
+      "rev": "v{version}",
+      "hash": "sha256-Qlf0pECJvP0FuYnWHzHT0V5uCwOoaXkbo1cEG49PRdA="
+    }
+  },
+  "update": {
+    "src": ["github", "kirodotdev/KiroCrew"],
+    "note": "check that dashboard.tar.gz and the patches in pkgs/k/kiro-crew still match the new version"
+  }
+}

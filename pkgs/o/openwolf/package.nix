@@ -1,12 +1,16 @@
 { lib, buildNpmPackage, fetchurl, makeWrapper, pm2 }:
 
+let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+  s = info.sources.src;
+in
 buildNpmPackage rec {
   pname = "openwolf";
-  version = "2.5.3";
+  inherit (info) version;
 
   src = fetchurl {
-    url = "https://registry.npmjs.org/openwolf/-/openwolf-${version}.tgz";
-    hash = "sha512-mgSeEDuTYp8K4o515i4yhYpL/AmKrRpG0CTR3JjESoP1FpRaMtXCz40xHUc3DrA2nHufqpk1Oi3rHUzRmvp/BA==";
+    url = lib.replaceStrings [ "{version}" ] [ version ] s.url;
+    inherit (s) hash;
   };
 
   sourceRoot = ".";
@@ -20,7 +24,7 @@ buildNpmPackage rec {
     cp ${./package.json} package.json
   '';
 
-  npmDepsHash = "sha256-q5Bg9v3fsNSgJywyHbQ7fbra8Sl6AUBdtWABDenLv/E=";
+  inherit (info.depHashes) npmDepsHash;
 
   dontNpmBuild = true;
 
@@ -42,9 +46,8 @@ buildNpmPackage rec {
   '';
 
   meta = {
-    description = "Context management middleware for AI coding assistants - the second brain for Claude Code and others";
-    homepage = "https://github.com/cytostack/openwolf";
-    license = lib.licenses.agpl3Only;
+    inherit (info) description homepage;
+    license = lib.licenses.${info.license};
     mainProgram = "openwolf";
     platforms = lib.platforms.linux;
   };

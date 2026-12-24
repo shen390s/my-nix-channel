@@ -19,13 +19,16 @@
   libsecret,
 }:
 
+let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+in
 stdenv.mkDerivation rec {
   pname = "solomd";
-  version = "5.6.2";
+  inherit (info) version;
 
   src = fetchurl {
-    url = "https://github.com/zhitongblog/solomd/releases/download/v${version}/SoloMD_${version}_amd64.deb";
-    hash = "sha256-IYhcrfWJVefcyM2YEF4Irt9ybn7OZwNeYnThsWyYG54=";
+    url = lib.replaceStrings [ "{version}" ] [ version ] info.sources.src.url;
+    inherit (info.sources.src) hash;
   };
 
   nativeBuildInputs = [
@@ -81,9 +84,8 @@ stdenv.mkDerivation rec {
   '';
 
   meta = {
-    description = "A local-first markdown editor with bundled MCP server and AI agent surface (Tauri 2 + Vue 3)";
-    homepage = "https://github.com/zhitongblog/solomd";
-    license = lib.licenses.mit;
+    inherit (info) description homepage;
+    license = lib.licenses.${info.license};
     mainProgram = "solomd";
     platforms = [ "x86_64-linux" ];
   };

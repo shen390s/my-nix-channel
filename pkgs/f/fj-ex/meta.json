@@ -1,0 +1,20 @@
+{
+  "version": "0.1.12",
+  "description": "Extends the Forgejo CLI (fj) with features that need web UI endpoints",
+  "homepage": "https://github.com/JKamsker/forgejo-cli-ex",
+  "license": "lgpl3Plus",
+  "sources": {
+    "src": {
+      "owner": "JKamsker",
+      "repo": "forgejo-cli-ex",
+      "rev": "v{version}",
+      "hash": "sha256-SWKh6fXjRrNdwvwkmGE+cwb99SdxlwDwhXJGEajCtIQ="
+    }
+  },
+  "depHashes": {
+    "cargoHash": "sha256-ocJc9zExMJnXBt2ixQoLy6W0h2KsHvZG50B0vzbx+kE="
+  },
+  "update": {
+    "src": ["github", "JKamsker/forgejo-cli-ex"]
+  }
+}

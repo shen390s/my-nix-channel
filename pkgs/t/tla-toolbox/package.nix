@@ -2,14 +2,15 @@
   gtk3, glib, webkitgtk_4_1, libx11, libxtst, libsecret, alsa-lib, jdk17 }:
 
 let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
   pname = "tla-toolbox";
-  version = "1.8.0";
+  inherit (info) version;
 in stdenv.mkDerivation {
   inherit pname version;
 
   src = fetchzip {
-    url = "https://github.com/tlaplus/tlaplus/releases/download/v${version}/TLAToolbox-${version}-linux.gtk.x86_64.zip";
-    hash = "sha256-q4i2AswcvDeyQHwIYmwJ/OwubRRtQ6u2Dq5lnLW6ghM=";
+    url = lib.replaceStrings [ "{version}" ] [ version ] info.sources.src.url;
+    inherit (info.sources.src) hash;
   };
 
   nativeBuildInputs = [ autoPatchelfHook makeWrapper ];
@@ -60,9 +61,8 @@ in stdenv.mkDerivation {
   '';
 
   meta = {
-    description = "IDE for the TLA+ tools (TLC model checker, PlusCal translator, TLAPS proof system)";
-    homepage = "https://github.com/tlaplus/tlaplus";
-    license = lib.licenses.mit;
+    inherit (info) description homepage;
+    license = lib.licenses.${info.license};
     mainProgram = "tla-toolbox";
     platforms = [ "x86_64-linux" ];
   };

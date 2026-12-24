@@ -22,18 +22,17 @@
 }:
 
 let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+  inherit (info) version;
   pname = "zed";
-  version = "1.33.0";
 
+  mkSrc = s: fetchurl {
+    url = lib.replaceStrings [ "{version}" ] [ version ] s.url;
+    inherit (s) hash;
+  };
   srcs = {
-    x86_64-linux = fetchurl {
-      url = "https://github.com/zed-industries/zed/releases/download/v${version}/zed-linux-x86_64.tar.gz";
-      hash = "sha256-b68UWNa3cxW5240eXSzo04vwsO0xtw1UarwEB2DaPro=";
-    };
-    aarch64-linux = fetchurl {
-      url = "https://github.com/zed-industries/zed/releases/download/v${version}/zed-linux-aarch64.tar.gz";
-      hash = "sha256-xQcFid+SLNrRLyR9LaZiKaebr2SJYRcfz2vU5bRjFY8=";
-    };
+    x86_64-linux = mkSrc info.sources.x86_64-linux;
+    aarch64-linux = mkSrc info.sources.aarch64-linux;
   };
 
   # Libraries the editor dlopen's at runtime (GPU / Wayland). These are not
@@ -110,9 +109,8 @@ stdenv.mkDerivation {
   '';
 
   meta = {
-    description = "High-performance, multiplayer code editor from the creators of Atom and Tree-sitter";
-    homepage = "https://github.com/zed-industries/zed";
-    license = lib.licenses.gpl3Plus;
+    inherit (info) description homepage;
+    license = lib.licenses.${info.license};
     mainProgram = "zed";
     platforms = [ "x86_64-linux" "aarch64-linux" ];
     sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];

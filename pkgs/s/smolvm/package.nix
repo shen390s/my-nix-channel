@@ -17,25 +17,20 @@
 }:
 
 let
-  version = "1.42.0";
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+  inherit (info) version;
 
-  releases = {
-    x86_64-linux = {
-      asset = "smolvm-${version}-linux-x86_64.tar.gz";
-      root = "smolvm-${version}-linux-x86_64";
-      hash = "sha256-4irx8l/QnIP2yT5F10f+hTokKMbTCru9Bx6smE6kDuY=";
-    };
-    aarch64-linux = {
-      asset = "smolvm-${version}-linux-arm64.tar.gz";
-      root = "smolvm-${version}-linux-arm64";
-      hash = "sha256-wlHugSH8jJx08OgFJ8U+NjLoSsKZWJg1s9FWOPqOe7E=";
-    };
-    aarch64-darwin = {
-      asset = "smolvm-${version}-darwin-arm64.tar.gz";
-      root = "smolvm-${version}-darwin-arm64";
-      hash = "sha256-f5pMte8jCqBbSPh0DcYII1DHvPQN35l+jND0+/L0HFM=";
-    };
+  roots = {
+    x86_64-linux = "smolvm-${version}-linux-x86_64";
+    aarch64-linux = "smolvm-${version}-linux-arm64";
+    aarch64-darwin = "smolvm-${version}-darwin-arm64";
   };
+
+  releases = lib.mapAttrs (system: s: {
+    url = lib.replaceStrings [ "{version}" ] [ version ] s.url;
+    root = roots.${system};
+    inherit (s) hash;
+  }) info.sources;
 
   release =
     releases.${stdenv.hostPlatform.system}
@@ -55,7 +50,7 @@ stdenv.mkDerivation {
   inherit version;
 
   src = fetchurl {
-    url = "https://github.com/smol-machines/smolvm/releases/download/v${version}/${release.asset}";
+    inherit (release) url;
     inherit (release) hash;
   };
 
@@ -97,9 +92,8 @@ stdenv.mkDerivation {
   '';
 
   meta = {
-    description = "Ship and run software with isolation by default";
-    homepage = "https://github.com/smol-machines/smolvm";
-    license = lib.licenses.asl20;
+    inherit (info) description homepage;
+    license = lib.licenses.${info.license};
     platforms = builtins.attrNames releases;
     mainProgram = "smolvm";
     sourceProvenance = with lib.sourceTypes; [ binaryNativeCode ];

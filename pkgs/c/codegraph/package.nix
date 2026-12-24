@@ -1,19 +1,14 @@
 { lib, stdenv, fetchurl, autoPatchelfHook, glibc }:
 
 let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
   pname = "codegraph";
-  version = "1.6.7";
+  inherit (info) version;
 
-  srcs = {
-    x86_64-linux = fetchurl {
-      url = "https://github.com/colbymchenry/codegraph/releases/download/v${version}/codegraph-linux-x64.tar.gz";
-      hash = "sha256-VZEL74BTmXxf/QIk6H1lQ6SY8K16wyBFj7M99mIhehY=";
-    };
-    aarch64-linux = fetchurl {
-      url = "https://github.com/colbymchenry/codegraph/releases/download/v${version}/codegraph-linux-arm64.tar.gz";
-      hash = "sha256-uWXPUhBsLWlJmbYwAmdBRvVP1YL2AMxK/ICMORvhtak=";
-    };
-  };
+  srcs = lib.mapAttrs (_: s: fetchurl {
+    url = lib.replaceStrings [ "{version}" ] [ version ] s.url;
+    inherit (s) hash;
+  }) info.sources;
 in stdenv.mkDerivation {
   inherit pname version;
 
@@ -37,9 +32,8 @@ in stdenv.mkDerivation {
   '';
 
   meta = {
-    description = "Code graph analysis tool for understanding codebases";
-    homepage = "https://github.com/colbymchenry/codegraph";
-    license = lib.licenses.mit;
+    inherit (info) description homepage;
+    license = lib.licenses.${info.license};
     mainProgram = "codegraph";
     platforms = [ "x86_64-linux" "aarch64-linux" ];
   };

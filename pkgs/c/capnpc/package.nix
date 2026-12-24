@@ -6,16 +6,17 @@
   ...
 }:
 
+let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+  s = info.sources.src;
+in
 stdenv.mkDerivation {
   pname = "capnpc";
-  version = "1.0.1";
+  inherit (info) version;
 
   src = fetchFromGitHub {
-    owner = "shen390s";
-    repo = "c-capnproto";
-    rev = "main";
-#    sha256 = "sha256-QEy1CiXhBPWihvb3K8ZZDAME0OiXf62QHXQdypKfDRg=";
-    sha256 = "sha256-9rTlcTia+s9ARGeTi+8auGvM0RkS+wZK7aIkzecaeSk=";
+    inherit (s) owner repo rev;
+    sha256 = s.hash;
   };
 
   nativeBuildInputs = [

@@ -1,17 +1,20 @@
 { lib, buildNpmPackage, fetchFromGitHub, nodejs_22, makeWrapper }:
 
+let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+  s = info.sources.src;
+  at = lib.replaceStrings [ "{version}" ] [ info.version ];
+in
 buildNpmPackage rec {
   pname = "claude-agent-acp";
-  version = "0.118.1";
+  inherit (info) version;
 
   src = fetchFromGitHub {
-    owner = "agentclientprotocol";
-    repo = "claude-agent-acp";
-    rev = "v${version}";
-    hash = "sha256-bxn0BN0v0YM+9TVLiPJcYfMEaArLQMrthgW19q2XB/Q=";
+    inherit (s) owner repo hash;
+    rev = at s.rev;
   };
 
-  npmDepsHash = "sha256-IbD6CibSSLDW53OGTUQ6uB+KZcuBzJhWoA4w0g3N4xY=";
+  inherit (info.depHashes) npmDepsHash;
 
   nodejs = nodejs_22;
 
@@ -31,9 +34,8 @@ buildNpmPackage rec {
   '';
 
   meta = {
-    description = "ACP adapter for the Claude Agent SDK - use Claude Agent SDK from ACP-compatible clients";
-    homepage = "https://github.com/agentclientprotocol/claude-agent-acp";
-    license = lib.licenses.asl20;
+    inherit (info) description homepage;
+    license = lib.licenses.${info.license};
     mainProgram = "claude-agent-acp";
     platforms = lib.platforms.unix;
   };

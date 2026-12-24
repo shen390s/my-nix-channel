@@ -1,20 +1,20 @@
 { lib, appimageTools, fetchurl }:
 
 let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+  inherit (info) version;
   pname = "agent-orchestrator";
-  version = "0.13.0";
 
   src = fetchurl {
-    url = "https://github.com/Untrivial-ai/agent-orchestrator/releases/download/v${version}/agent-orchestrator-linux-x64.AppImage";
-    hash = "sha256-MSyFKMFU0Y9aVHAd6mTK+YTerk1DEuttfhHguNXvpxI=";
+    url = lib.replaceStrings [ "{version}" ] [ version ] info.sources.src.url;
+    inherit (info.sources.src) hash;
   };
 in appimageTools.wrapType2 {
   inherit pname version src;
 
   meta = {
-    description = "Run and supervise teams of coding agents from planning to merge (AO desktop workspace)";
-    homepage = "https://github.com/Untrivial-ai/agent-orchestrator";
-    license = lib.licenses.asl20;
+    inherit (info) description homepage;
+    license = lib.licenses.${info.license};
     mainProgram = "agent-orchestrator";
     platforms = [ "x86_64-linux" ];
   };

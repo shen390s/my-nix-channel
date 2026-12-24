@@ -14,14 +14,14 @@
 }:
 
 let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+  s = info.sources.src;
   pname = "kiro-account-manager";
-  version = "1.9.3";
+  inherit (info) version;
 
   src = fetchFromGitHub {
-    owner = "hj01857655";
-    repo = "kiro-account-manager";
-    rev = "v1.9.3";
-    hash = "sha256-UVNxLHzf/U1GKbKGsVhfR4aGa0vS+IQ2hv1B3aBN87k=";
+    inherit (s) owner repo hash;
+    rev = lib.replaceStrings [ "{version}" ] [ version ] s.rev;
   };
 
   frontend = buildNpmPackage {
@@ -32,7 +32,7 @@ let
       cp ${./package-lock.json} package-lock.json
     '';
 
-    npmDepsHash = "sha256-JKm6T5qVhd7ht4Ii8FuExML+f4FUXNKE4HaGQX9vc9c=";
+    inherit (info.depHashes) npmDepsHash;
 
     installPhase = ''
       runHook preInstall
@@ -46,7 +46,7 @@ in rustPlatform.buildRustPackage {
 
   sourceRoot = "${src.name}/src-tauri";
 
-  cargoHash = "sha256-X9IgZiBZSm9tHtovJkM3XS/g9Kg+8MxxOkdxj9UaU0A=";
+  inherit (info.depHashes) cargoHash;
 
   postPatch = ''
     substituteInPlace tauri.conf.json \
@@ -75,9 +75,8 @@ in rustPlatform.buildRustPackage {
   '';
 
   meta = {
-    description = "Kiro IDE account manager with multi-account switching and quota monitoring";
-    homepage = "https://github.com/hj01857655/kiro-account-manager";
-    license = lib.licenses.cc-by-nc-sa-40;
+    inherit (info) description homepage;
+    license = lib.licenses.${info.license};
     mainProgram = "kiro-account-manager";
     platforms = lib.platforms.linux;
   };

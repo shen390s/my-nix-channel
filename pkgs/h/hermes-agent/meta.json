@@ -1,0 +1,14 @@
+{
+  "version": "7e05e9080b2e46cd35e6f0caa016360301258823",
+  "sources": {
+    "src": {
+      "owner": "NousResearch",
+      "repo": "hermes-agent",
+      "rev": "{version}",
+      "hash": "sha256-myGU+PMwaJNTUYIPUp4BmxUAfryurM1QOKq3CgjQ4K8="
+    }
+  },
+  "update": {
+    "src": ["github-commit", "NousResearch/hermes-agent"]
+  }
+}

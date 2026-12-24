@@ -6,12 +6,14 @@
 }:
 
 let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+  s = info.sources.src;
+  at = lib.replaceStrings [ "{version}" ] [ info.version ];
   pname = "unity-test";
-  version = "2.7.0";
+  inherit (info) version;
   meta = {
-    description = "Unity Unit Testing Framework";
-    homepage = "https://www.throwtheswitch.org/unity";
-    license = lib.licenses.mit;
+    inherit (info) description homepage;
+    license = lib.licenses.${info.license};
     maintainers = [ lib.maintainers.i01011001 ];
   };
 in
@@ -20,10 +22,8 @@ stdenv.mkDerivation (finalAttrs: {
   version = version;
   
   src = fetchFromGitHub {
-    owner = "ThrowTheSwitch";
-    repo = "Unity";
-    tag = "v${finalAttrs.version}";
-    hash = "sha256-9vCVNdu7e1w0AsCwcLOJXI6EXOaO6zG/PmGjcpsCllw=";
+    inherit (s) owner repo hash;
+    tag = at s.tag;
   };
 
   nativeBuildInputs = [ cmake ];

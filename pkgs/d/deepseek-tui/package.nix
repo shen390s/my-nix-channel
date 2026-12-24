@@ -7,18 +7,22 @@
   openssl,
 }:
 
+let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+  s = info.sources.src;
+  at = lib.replaceStrings [ "{version}" ] [ info.version ];
+in
 rustPlatform.buildRustPackage {
   pname = "codewhale";
-  version = "0.9.11";
+  inherit (info) version;
 
   src = fetchFromGitHub {
-    owner = "Hmbown";
-    repo = "CodeWhale";
-    rev = "v0.9.11";
-    hash = "sha256-75NJhfu3KMEa60sp929CSXONUvspduxjl/yniO5dlfk=";
+    inherit (s) owner repo hash;
+    rev = at s.rev;
   };
 
-  cargoHash = lib.fakeHash;
+  cargoHash =
+    if info.depHashes.cargoHash == null then lib.fakeHash else info.depHashes.cargoHash;
 
   doCheck = false;
 
@@ -26,9 +30,8 @@ rustPlatform.buildRustPackage {
   buildInputs = [ dbus openssl ];
 
   meta = {
-    description = "Agentic terminal facade for open-source and open-weight coding models (formerly DeepSeek-TUI)";
-    homepage = "https://github.com/Hmbown/CodeWhale";
-    license = lib.licenses.mit;
+    inherit (info) description homepage;
+    license = lib.licenses.${info.license};
     mainProgram = "codewhale";
   };
 }

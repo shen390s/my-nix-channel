@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "sources": {
+    "src": {
+      "owner": "shen390s",
+      "repo": "cedro",
+      "rev": "master",
+      "hash": "sha256-DLq7vC+4k2TMy5jKvQkFTy+xZmpvl0+DiWcd7CBVbgw="
+    }
+  }
+}

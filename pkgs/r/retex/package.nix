@@ -1,12 +1,15 @@
 { lib, stdenv, fetchurl, autoPatchelfHook, glibc }:
 
+let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+in
 stdenv.mkDerivation rec {
   pname = "retex";
-  version = "2.11.0";
+  inherit (info) version;
 
   src = fetchurl {
-    url = "https://gitlab.com/api/v4/projects/87761629/packages/generic/retex/${version}/retex-${version}-x86_64-linux.tar.gz";
-    hash = "sha256-4XTUjuEYVMIui3euww4gOxagiSsXrljFpaYrRiHT4pI=";
+    url = lib.replaceStrings [ "{version}" ] [ version ] info.sources.src.url;
+    inherit (info.sources.src) hash;
   };
 
   sourceRoot = "retex-${version}-x86_64-linux";
@@ -28,9 +31,8 @@ stdenv.mkDerivation rec {
   '';
 
   meta = {
-    description = "LuaLaTeX-compatible TeX engine written in Rust";
-    homepage = "https://gitlab.com/severin-lemaignan/retex";
-    license = lib.licenses.cc0;
+    inherit (info) description homepage;
+    license = lib.licenses.${info.license};
     mainProgram = "retex";
     platforms = [ "x86_64-linux" ];
     sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];

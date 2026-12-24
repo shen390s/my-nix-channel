@@ -7,26 +7,26 @@
 }:
 
 let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+  s = info.sources.src;
+  at = lib.replaceStrings [ "{version}" ] [ info.version ];
   meta =  with lib; {
-    description = "Reliable, high-performance, thread safe, flexible, clear-model, pure C logging library";
-    homepage = "https://hardysimpson.github.io/zlog/";
-    license = lib.licenses.asl20;
+    inherit (info) description homepage;
+    license = lib.licenses.${info.license};
     maintainers = with lib.maintainers; [ matthiasbeyer ];
     mainProgram = "zlog-chk-conf";
     platforms = lib.platforms.unix;
   };
   pname = "zlog";
-  version = "1.2.18";
+  inherit (info) version;
 in
 stdenv.mkDerivation (finalAttrs: {
   pname = pname;
   version = version;
                  
   src = fetchFromGitHub {
-    owner = "HardySimpson";
-    repo = "zlog";
-    tag = finalAttrs.version;
-    hash = "sha256-79yyOGKgqUR1KI2+ngZd7jfVcz4Dw1IxaYfBJyjsxYc=";
+    inherit (s) owner repo hash;
+    tag = at s.tag;
   };
 
   nativeBuildInputs = [ cmake ];

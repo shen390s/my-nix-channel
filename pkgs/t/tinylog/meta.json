@@ -1,0 +1,14 @@
+{
+  "version": "1.0.0",
+  "description": "Tinylog is a lightweight C-language high performance log component for UNIX environment, It is high performance, asynchronized, thread-safe and process-safe log library for C/C++.",
+  "homepage": "https://github.com/pymumu/tinylog",
+  "license": "mit",
+  "sources": {
+    "src": {
+      "owner": "shen390s",
+      "repo": "tinylog",
+      "rev": "master",
+      "hash": "sha256-ZPyzHe8kRSg1Z3MWtsYeIy4ifziWfYf+lnByrTAgqr4="
+    }
+  }
+}

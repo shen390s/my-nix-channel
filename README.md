@@ -64,6 +64,42 @@ Some packages (e.g. `crush`) have unfree licenses; build them with
 | `zed` | High-performance code editor |
 | `zlog_with_pkgconf` | zlog C logging library with pkg-config file |
 
+## Updating packages
+
+`tools/pkg-update` (Python 3, standard library only) checks upstream and upgrades packages:
+
+```bash
+tools/pkg-update --check                 # current vs latest for every known package
+tools/pkg-update --check zed crush       # only these
+tools/pkg-update --update                # upgrade every outdated package
+tools/pkg-update --update llmfit         # upgrade one
+tools/pkg-update --update llmfit --version 1.1.20   # pin a specific version
+tools/pkg-update --trial hermes-agent    # dry run: changes, build, smoke test, then restore files
+tools/pkg-update --list                  # known packages and their upstream source
+```
+
+`--trial` shows what changed upstream (commit list and compare link), applies the
+upgrade, builds it, runs the binary with `--version`, reports PASS or FAIL and
+puts the files back, so you can decide before running `--update`. It works for every
+package, including `hermes-agent`, which is pinned to a commit (the "version" is the
+new `main` commit).
+
+`--update` rewrites `version`, recomputes the fetch hashes and
+`cargoHash`/`npmDepsHash`/`vendorHash`, then runs `nix build .#<attr>`. If a step
+fails, the package files are restored (`--keep-failed` keeps them). Other flags:
+`--no-build`, `--nix-args "--builders ''"`, `--json` (with `--check`).
+`GITHUB_TOKEN` raises the GitHub API rate limit. Package data is the single source
+of truth in `pkgs/<x>/<name>/meta.json`: version, description, homepage, license,
+source URLs and hashes (`{version}` is a placeholder), dependency hashes
+(`cargoHash`, `npmDepsHash`) and an `update` object naming the upstream
+(`{"src": ["github", "owner/repo"]}`; kinds and options are documented at the top of
+the script). `package.nix` reads it with `builtins.fromJSON (builtins.readFile ./meta.json)`
+and keeps only the build logic, so the tool edits JSON and never patches Nix.
+The tool discovers packages by scanning `pkgs/`; a package without `meta.json` is
+not tracked (`--list` shows them). Packages tracking a branch (`master`, `main`)
+have none, and `hermes-agent` still uses the older `update.json` plus regex path.
+New files must be `git add`ed, since flakes only see tracked files.
+
 ## Layout
 
 ```

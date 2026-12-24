@@ -1,0 +1,14 @@
+{
+  "version": "1.0.0",
+  "description": "convert c struct to json",
+  "homepage": "https://github.com/armink/struct2json",
+  "license": "mit",
+  "sources": {
+    "src": {
+      "owner": "shen390s",
+      "repo": "struct2json",
+      "rev": "master",
+      "hash": "sha256-ZCJC6NmdL4EASlJYlWym3rjPK6qaKGtZMQhY0GIqTTU="
+    }
+  }
+}

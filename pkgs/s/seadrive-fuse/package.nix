@@ -24,6 +24,9 @@
 }:
 
 let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+  s = info.sources.src;
+  at = lib.replaceStrings [ "{version}" ] [ info.version ];
   # SeaDrive only speaks the FUSE 2.6 API (FUSE_USE_VERSION 26, upstream issue
   # "Port to fuse3" #30), and nixpkgs dropped fuse2 (26.11: `fuse` is fuse3).
   # Build a private libfuse2: library + headers only. --disable-util skips
@@ -34,8 +37,7 @@ let
     pname = "libfuse2";
     version = "2.9.9";
     src = fetchurl {
-      url = "https://github.com/libfuse/libfuse/releases/download/fuse-${version}/fuse-${version}.tar.gz";
-      hash = "sha256-0OadXWCMwi/0hDeRrQl/VU3TJUDdyb7XY4zG/qfBtLU=";
+      inherit (info.sources.libfuse2) url hash;
     };
     configureFlags = [ "--disable-util" "--disable-example" ];
     meta.license = lib.licenses.lgpl2Only;
@@ -43,13 +45,11 @@ let
 in
 stdenv.mkDerivation rec {
   pname = "seadrive-fuse";
-  version = "3.0.28";
+  inherit (info) version;
 
   src = fetchFromGitHub {
-    owner = "haiwen";
-    repo = "seadrive-fuse";
-    rev = "v${version}";
-    hash = "sha256-tSwvfM6TNl7UfyWCtVoFLJvwx+/aXjwGF7RC97S1teI=";
+    inherit (s) owner repo hash;
+    rev = at s.rev;
   };
 
   nativeBuildInputs = [
@@ -79,9 +79,8 @@ stdenv.mkDerivation rec {
   doCheck = false;
 
   meta = {
-    description = "SeaDrive daemon with FUSE interface for Seafile";
-    homepage = "https://github.com/haiwen/seadrive-fuse";
-    license = lib.licenses.agpl3Only;
+    inherit (info) description homepage;
+    license = lib.licenses.${info.license};
     mainProgram = "seadrive";
     platforms = lib.platforms.linux;
   };

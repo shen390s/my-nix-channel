@@ -1,18 +1,17 @@
 { lib, stdenv, fetchurl }:
 
 let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+  inherit (info) version;
   pname = "crush";
-  version = "1.1.0";
 
+  mkSrc = s: fetchurl {
+    url = lib.replaceStrings [ "{version}" ] [ version ] s.url;
+    inherit (s) hash;
+  };
   srcs = {
-    x86_64-linux = fetchurl {
-      url = "https://github.com/charmbracelet/crush/releases/download/v${version}/crush_${version}_Linux_x86_64.tar.gz";
-      hash = "sha256-JAwPBjXygXQytX6d7NuztV4U/QcWrlHCW3FlmTpCM7k=";
-    };
-    aarch64-linux = fetchurl {
-      url = "https://github.com/charmbracelet/crush/releases/download/v${version}/crush_${version}_Linux_arm64.tar.gz";
-      hash = "sha256-kcOGoj7mRCDsdy8j8Ns7IsaWSjGGWVsa/awnA1AGOdI=";
-    };
+    x86_64-linux = mkSrc info.sources.x86_64-linux;
+    aarch64-linux = mkSrc info.sources.aarch64-linux;
   };
 in stdenv.mkDerivation {
   inherit pname version;
@@ -41,9 +40,8 @@ in stdenv.mkDerivation {
   '';
 
   meta = {
-    description = "Glamourous agentic coding for all";
-    homepage = "https://github.com/charmbracelet/crush";
-    license = lib.licenses.fsl11Mit;
+    inherit (info) description homepage;
+    license = lib.licenses.${info.license};
     mainProgram = "crush";
     platforms = [ "x86_64-linux" "aarch64-linux" ];
     sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];

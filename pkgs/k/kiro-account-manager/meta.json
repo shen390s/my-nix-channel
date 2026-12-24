@@ -1,0 +1,22 @@
+{
+  "version": "1.9.3",
+  "description": "Kiro IDE account manager with multi-account switching and quota monitoring",
+  "homepage": "https://github.com/hj01857655/kiro-account-manager",
+  "license": "cc-by-nc-sa-40",
+  "sources": {
+    "src": {
+      "owner": "hj01857655",
+      "repo": "kiro-account-manager",
+      "rev": "v{version}",
+      "hash": "sha256-UVNxLHzf/U1GKbKGsVhfR4aGa0vS+IQ2hv1B3aBN87k="
+    }
+  },
+  "depHashes": {
+    "cargoHash": "sha256-X9IgZiBZSm9tHtovJkM3XS/g9Kg+8MxxOkdxj9UaU0A=",
+    "npmDepsHash": "sha256-JKm6T5qVhd7ht4Ii8FuExML+f4FUXNKE4HaGQX9vc9c="
+  },
+  "update": {
+    "src": ["github", "hj01857655/kiro-account-manager"],
+    "note": "upstream ships no package-lock.json: regenerate pkgs/k/kiro-account-manager/package-lock.json (npm install --package-lock-only --ignore-scripts on the new source) if the build breaks"
+  }
+}

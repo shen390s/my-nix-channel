@@ -10,16 +10,15 @@
 }:
 
 let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+  s = info.sources.src;
   actual_xbuild=stdenv.mkDerivation {
     pname = "actual_xbuild";
-    version = "0.0.1";
+    inherit (info) version;
 
     src = fetchFromGitHub {
-      owner = "shen390s";
-      repo = "xbuild";
-      rev = "master";
-      # sha256 =  "sha256-V4trb5RhJwdvSMHRafMNJ1h2oDfZ8zabA9Vm2CVJLdg=";
-      sha256 = "sha256-V4trb5RhJwdvSMHRafMNJ1h2oDfZ8zabA9Vm2CVJLdg=";
+      inherit (s) owner repo rev;
+      sha256 = s.hash;
     };
 
     nativeBuildInputs = [ 

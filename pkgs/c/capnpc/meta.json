@@ -1,0 +1,11 @@
+{
+  "version": "1.0.1",
+  "sources": {
+    "src": {
+      "owner": "shen390s",
+      "repo": "c-capnproto",
+      "rev": "main",
+      "hash": "sha256-9rTlcTia+s9ARGeTi+8auGvM0RkS+wZK7aIkzecaeSk="
+    }
+  }
+}

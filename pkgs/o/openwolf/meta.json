@@ -1,0 +1,19 @@
+{
+  "version": "2.5.3",
+  "description": "Context management middleware for AI coding assistants - the second brain for Claude Code and others",
+  "homepage": "https://github.com/cytostack/openwolf",
+  "license": "agpl3Only",
+  "sources": {
+    "src": {
+      "url": "https://registry.npmjs.org/openwolf/-/openwolf-{version}.tgz",
+      "hash": "sha512-mgSeEDuTYp8K4o515i4yhYpL/AmKrRpG0CTR3JjESoP1FpRaMtXCz40xHUc3DrA2nHufqpk1Oi3rHUzRmvp/BA=="
+    }
+  },
+  "depHashes": {
+    "npmDepsHash": "sha256-q5Bg9v3fsNSgJywyHbQ7fbra8Sl6AUBdtWABDenLv/E="
+  },
+  "update": {
+    "src": ["npm", "openwolf"],
+    "lock": "npm"
+  }
+}

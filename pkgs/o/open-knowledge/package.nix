@@ -1,16 +1,20 @@
 { lib, stdenv, buildNpmPackage, fetchurl, makeWrapper, autoPatchelfHook, nodejs_24, cacert }:
 
+let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+  s = info.sources.src;
+in
 buildNpmPackage rec {
   pname = "open-knowledge";
-  version = "0.89.23";
+  inherit (info) version;
 
   # Prebuilt npm package: dist/ is already bundled (tsdown), and dist/native/
   # ships prebuilt NAPI .node binaries for every platform. We only need to
   # populate the production node_modules for the few runtime deps that are not
   # inlined by the bundler (yjs, @napi-rs/keyring, ajv, ...).
   src = fetchurl {
-    url = "https://registry.npmjs.org/@inkeep/open-knowledge/-/open-knowledge-${version}.tgz";
-    hash = "sha256-7JW3ILDxU0PXRPwqeOPsgWuxSO1q2OyTPeymb2554MU=";
+    url = lib.replaceStrings [ "{version}" ] [ version ] s.url;
+    inherit (s) hash;
   };
 
   sourceRoot = ".";
@@ -28,7 +32,7 @@ buildNpmPackage rec {
     cp ${./package-lock.json} package-lock.json
   '';
 
-  npmDepsHash = "sha256-CRp0Q3xfMqiofFRiFmb7Y+4RObrOjBxDXoW9BA5g+WM=";
+  inherit (info.depHashes) npmDepsHash;
 
   nodejs = nodejs_24;
 
@@ -58,9 +62,8 @@ buildNpmPackage rec {
   autoPatchelfIgnoreMissingDeps = true;
 
   meta = {
-    description = "Beautiful, AI-native markdown IDE and LLM wiki (ok CLI + local web editor)";
-    homepage = "https://github.com/inkeep/open-knowledge";
-    license = lib.licenses.gpl3Plus;
+    inherit (info) description homepage;
+    license = lib.licenses.${info.license};
     mainProgram = "ok";
     platforms = lib.platforms.linux;
     sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];

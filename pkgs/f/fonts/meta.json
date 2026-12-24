@@ -1,0 +1,12 @@
+{
+  "version": "1.0",
+  "description": "Some true type fonts",
+  "homepage": "https://vcs.shenrs.eu/rshen/fonts",
+  "license": "bsd3",
+  "sources": {
+    "src": {
+      "url": "https://vcs.shenrs.eu/rshen/fonts/archive/v{version}.tar.gz",
+      "hash": "sha256-Rb7teWLrmuDHJ5CXX83Y5l1/V7IG9AXtHN4y27nk+6w="
+    }
+  }
+}

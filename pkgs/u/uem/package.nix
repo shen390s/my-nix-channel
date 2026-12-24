@@ -8,10 +8,11 @@
 
 let
   pname = "uem";
-  version = "0.1";
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+  s = info.sources.src;
+  inherit (info) version;
   meta = {
-    description = "Universal Emacs Manager";
-    homepage = "https://github.com/shen390s/uem";
+    inherit (info) description homepage;
     license = lib.licenses.bsd3;
     maintainers = [ lib.maintainers.i01011001 ];
   };
@@ -21,11 +22,7 @@ stdenv.mkDerivation (finalAttrs: {
   version = version;
   
   src = fetchFromGitHub {
-    owner = "shen390s";
-    repo = "uem";
-    rev = "develop";
-#    hash ="sha256-v6vtPUVfQ+W4/sZKPxKyuqAGaXda47FZEM4/XdXR63o=";
-    hash = "sha256-eJLW07i79zpLjiViL+T8IXQcmupxicXR1kOnqC/8oAg=";
+    inherit (s) owner repo rev hash;
   };
 
   buildInputs = with pkgs; [ 

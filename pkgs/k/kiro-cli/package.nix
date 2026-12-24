@@ -2,22 +2,17 @@
 , libx11, libxcomposite, libxdamage, libxext, libxfixes, libxrandr }:
 
 let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
   pname = "kiro-cli";
-  version = "3.13.0";
+  inherit (info) version;
 
-  srcs = {
-    x86_64-linux = fetchurl {
-      url = "https://prod.download.cli.kiro.dev/stable/${version}/kirocli-x86_64-linux.tar.gz";
-      hash = "sha256-16RQfmIe0pW+iIwjtREH0dLx7I5eGyIaWfrXw+mHrBU=";
-    };
-    aarch64-linux = fetchurl {
-      url = "https://prod.download.cli.kiro.dev/stable/${version}/kirocli-aarch64-linux.tar.gz";
-      # TODO: unverified for 3.13.0. flake.nix only builds x86_64-linux, so this
-      # is never evaluated here. Reveal with `nix-prefetch-url <url>` (or a
-      # failing build) before enabling aarch64-linux.
-      hash = lib.fakeHash;
-    };
-  };
+  # A null hash in meta.json means "unverified": flake.nix only builds
+  # x86_64-linux, so aarch64-linux is never evaluated here. Reveal with
+  # `nix-prefetch-url <url>` (or a failing build) before enabling it.
+  srcs = lib.mapAttrs (_: s: fetchurl {
+    url = lib.replaceStrings [ "{version}" ] [ version ] s.url;
+    hash = if s.hash == null then lib.fakeHash else s.hash;
+  }) info.sources;
 in stdenv.mkDerivation {
   inherit pname version;
 
@@ -66,9 +61,8 @@ in stdenv.mkDerivation {
   dontStrip = true;
 
   meta = {
-    description = "Kiro CLI - agentic AI coding assistant for the terminal";
-    homepage = "https://kiro.dev/cli/";
-    license = lib.licenses.unfree;
+    inherit (info) description homepage;
+    license = lib.licenses.${info.license};
     mainProgram = "kiro-cli";
     platforms = [ "x86_64-linux" "aarch64-linux" ];
     sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];

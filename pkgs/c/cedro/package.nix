@@ -7,15 +7,17 @@
   ...
 }:
 
+let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+  s = info.sources.src;
+in
 stdenv.mkDerivation {
   pname = "cedro";
-  version = "0.0.1";
+  inherit (info) version;
 
   src = fetchFromGitHub {
-    owner = "shen390s";
-    repo = "cedro";
-    rev = "master";
-    sha256 = "sha256-DLq7vC+4k2TMy5jKvQkFTy+xZmpvl0+DiWcd7CBVbgw=";
+    inherit (s) owner repo rev;
+    sha256 = s.hash;
   };
 
   nativeBuildInputs = [ 

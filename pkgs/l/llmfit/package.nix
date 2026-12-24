@@ -6,18 +6,21 @@
   openssl,
 }:
 
+let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+  s = info.sources.src;
+  at = lib.replaceStrings [ "{version}" ] [ info.version ];
+in
 rustPlatform.buildRustPackage {
   pname = "llmfit";
-  version = "1.1.26";
+  inherit (info) version;
 
   src = fetchFromGitHub {
-    owner = "AlexsJones";
-    repo = "llmfit";
-    rev = "v1.1.26";
-    hash = "sha256-KCoqr3N912EFLCQ5b4U79M30Qx1InW3cdG4u2cXBmT4=";
+    inherit (s) owner repo hash;
+    rev = at s.rev;
   };
 
-  cargoHash = "sha256-a3K78oCiPApVwLpybqN9nq5s2o7ywMAGWP6XtGChk5M=";
+  inherit (info.depHashes) cargoHash;
 
   nativeBuildInputs = [ pkg-config ];
   buildInputs = [ openssl ];
@@ -25,9 +28,8 @@ rustPlatform.buildRustPackage {
   doCheck = false;
 
   meta = {
-    description = "Right-size LLM models to your system hardware. Interactive TUI and CLI.";
-    homepage = "https://github.com/AlexsJones/llmfit";
-    license = lib.licenses.mit;
+    inherit (info) description homepage;
+    license = lib.licenses.${info.license};
     mainProgram = "llmfit";
   };
 }

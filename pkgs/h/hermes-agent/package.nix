@@ -19,13 +19,13 @@
   npm-lockfile-fix,
 }:
 let
-  rev = "7e05e9080b2e46cd35e6f0caa016360301258823";
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+  s = info.sources.src;
+  at = lib.replaceStrings [ "{version}" ] [ info.version ];
 
   src = fetchFromGitHub {
-    owner = "NousResearch";
-    repo = "hermes-agent";
-    inherit rev;
-    hash = "sha256-myGU+PMwaJNTUYIPUp4BmxUAfryurM1QOKq3CgjQ4K8=";
+    inherit (s) owner repo hash;
+    rev = at s.rev;
   };
 
   # tirith is an optional security scanner that auto-downloads itself at runtime

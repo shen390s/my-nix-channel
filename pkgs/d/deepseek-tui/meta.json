@@ -1,0 +1,20 @@
+{
+  "version": "0.9.11",
+  "description": "Agentic terminal facade for open-source and open-weight coding models (formerly DeepSeek-TUI)",
+  "homepage": "https://github.com/Hmbown/CodeWhale",
+  "license": "mit",
+  "sources": {
+    "src": {
+      "owner": "Hmbown",
+      "repo": "CodeWhale",
+      "rev": "v{version}",
+      "hash": "sha256-75NJhfu3KMEa60sp929CSXONUvspduxjl/yniO5dlfk="
+    }
+  },
+  "depHashes": {
+    "cargoHash": null
+  },
+  "update": {
+    "src": ["github", "codewhale-hq/Codewhale"]
+  }
+}

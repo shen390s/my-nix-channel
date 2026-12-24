@@ -1,0 +1,19 @@
+{
+  "version": "0.89.23",
+  "description": "Beautiful, AI-native markdown IDE and LLM wiki (ok CLI + local web editor)",
+  "homepage": "https://github.com/inkeep/open-knowledge",
+  "license": "gpl3Plus",
+  "sources": {
+    "src": {
+      "url": "https://registry.npmjs.org/@inkeep/open-knowledge/-/open-knowledge-{version}.tgz",
+      "hash": "sha256-7JW3ILDxU0PXRPwqeOPsgWuxSO1q2OyTPeymb2554MU="
+    }
+  },
+  "depHashes": {
+    "npmDepsHash": "sha256-CRp0Q3xfMqiofFRiFmb7Y+4RObrOjBxDXoW9BA5g+WM="
+  },
+  "update": {
+    "src": ["npm", "@inkeep/open-knowledge"],
+    "note": "package.json is hand-patched: update package.json/package-lock.json manually, then rerun the build"
+  }
+}

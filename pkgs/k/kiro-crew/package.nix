@@ -8,6 +8,9 @@
 }:
 
 let
+  info = builtins.fromJSON (builtins.readFile ./meta.json);
+  s = info.sources.src;
+  at = lib.replaceStrings [ "{version}" ] [ info.version ];
   python = python312Packages;
 
   # pdfplumber's test suite pulls in scipy/jupyter-server which have flaky tests.
@@ -23,19 +26,17 @@ let
   # then tar the resulting website/dist (rooted at ./) into
   # pkgs/k/kiro-crew/dashboard.tar.gz.
   dashboard = builtins.path {
-    name = "kirocrew-dashboard-0.16.1";
+    name = "kirocrew-dashboard-${info.version}";
     path = ./dashboard.tar.gz;
   };
 in python.buildPythonApplication rec {
   pname = "kirocrew";
-  version = "0.16.1";
+  inherit (info) version;
   pyproject = true;
 
   src = fetchFromGitHub {
-    owner = "kirodotdev";
-    repo = "KiroCrew";
-    rev = "v${version}";
-    hash = "sha256-Qlf0pECJvP0FuYnWHzHT0V5uCwOoaXkbo1cEG49PRdA=";
+    inherit (s) owner repo hash;
+    rev = at s.rev;
   };
 
   build-system = [
@@ -123,9 +124,8 @@ in python.buildPythonApplication rec {
   '';
 
   meta = {
-    description = "Kiro Crew - persistent AI development workspace that self-improves across sessions";
-    homepage = "https://github.com/kirodotdev/KiroCrew";
-    license = lib.licenses.asl20;
+    inherit (info) description homepage;
+    license = lib.licenses.${info.license};
     mainProgram = "kirocrew";
     platforms = lib.platforms.unix;
   };
