@@ -122,7 +122,12 @@ can only affect availability, never the content.
 - `original`: `"last"` (default), `"first"` or `"never"`.
 - `hashedMirrors`: hash-addressed mirrors (`<base>/sha256/<hex>`), added after the URLs.
 - With the default empty `mirrors.json` every derivation is identical to a plain nixpkgs fetch.
-- `tools/pkg-update` reads the same file when it prefetches hashes.
+- `tools/pkg-update` reads the same file: for every source it prefetches (and for the npm tarball
+  behind a lockfile) it asks each mirror first and uses upstream last. It prints `mirror hit`,
+  `mirror miss: <url>: not in the mirror (404)` or `mirror miss: ...: unreachable`, then
+  `fetched from upstream`. A mirror gets at most 10 seconds to answer, so working off the LAN adds
+  about 10 seconds per source rather than a hang. A new upstream version is always a miss until
+  the mirror's next sync has fetched it, so `--update` normally downloads new versions from upstream.
 - Not covered: crates.io and npm registry downloads made by `cargoHash` / `npmDepsHash` builds, and git fetches.
 
 ### Local mirror

@@ -25,6 +25,7 @@ import concurrent.futures as cf
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -259,20 +260,85 @@ def mirror_urls(url):
     return [url]
 
 
+PROBE_SECONDS = 10  # wall-clock limit for asking a mirror whether it has a file
+
+
+def probe(url):
+    """Ask a mirror, with a HEAD request, whether it has `url`. Returns (True, '') or (False, reason).
+
+    Done before every mirror download so that a miss costs one round trip and a dead mirror
+    (this machine is often off the LAN) costs at most PROBE_SECONDS: connect timeouts inside
+    nix do not bound a stalled connection or a stalled proxy, a wall-clock limit does."""
+    try:
+        p = subprocess.run(
+            ["curl", "-sS", "-I", "-L", "-m", str(PROBE_SECONDS), "--connect-timeout", "5",
+             "-o", "/dev/null", "-w", "%{http_code}", url],
+            capture_output=True, text=True, timeout=PROBE_SECONDS + 5)
+    except subprocess.TimeoutExpired:
+        return False, "unreachable (timed out)"
+    code = p.stdout.strip()
+    if p.returncode == 0 and code.startswith("2"):
+        return True, ""
+    if p.returncode == 0 and code == "404":
+        return False, "not in the mirror (404)"
+    if p.returncode == 0:
+        return False, f"HTTP {code}"
+    return False, "unreachable" if p.returncode in (6, 7, 28, 35, 56) else (p.stderr.strip().splitlines() or ["failed"])[-1][:100]
+
+
 def prefetch(url, unpack, algo):
+    """Hash of `url` as Nix would check it. Mirrors from mirrors.json are tried first, upstream last;
+    every attempt is reported, so a miss is visible instead of looking like the mirror was skipped."""
+    candidates = mirror_urls(url)
     errors = []
-    for u in mirror_urls(url):
+    for u in candidates:
+        is_mirror = u != url
+        if is_mirror:
+            ok, reason = probe(u)
+            if not ok:
+                print(f"  mirror miss: {u}: {reason}")
+                errors.append(f"{u}: {reason}")
+                continue
         cmd = ["nix", "store", "prefetch-file", "--json", "--hash-type", algo]
         if unpack:
             cmd.append("--unpack")
         cmd.append(u)
         p = subprocess.run(cmd, capture_output=True, text=True)
         if p.returncode == 0:
-            if u != url:
-                print(f"  (fetched from mirror {u})")
+            if is_mirror:
+                print(f"  mirror hit: {u}")
+            elif len(candidates) > 1:
+                print("  fetched from upstream")
             return json.loads(p.stdout)["hash"]
+        if is_mirror:
+            print(f"  mirror failed: {u}: {p.stderr.strip().splitlines()[-1][:100] if p.stderr.strip() else 'error'}")
         errors.append(f"{u}:\n{p.stderr.strip()[-300:]}")
     raise Fail("prefetch failed for " + url + "\n" + "\n".join(errors))
+
+
+def download_file(url, dest):
+    """Download `url` to `dest`, trying the mirrors first (same order and reporting as prefetch)."""
+    last = None
+    candidates = mirror_urls(url)
+    for u in candidates:
+        is_mirror = u != url
+        if is_mirror:
+            ok, reason = probe(u)
+            if not ok:
+                print(f"  mirror miss: {u}: {reason}")
+                continue
+        try:
+            req = urllib.request.Request(u, headers={"User-Agent": "pkg-update"})
+            with urllib.request.urlopen(req, timeout=60) as r, open(dest, "wb") as f:
+                shutil.copyfileobj(r, f)
+            if is_mirror:
+                print(f"  mirror hit: {u}")
+            return
+        except Exception as e:  # HTTPError, URLError, timeout
+            last = e
+            if is_mirror:
+                print(f"  mirror failed: {u}: {str(e)[:100]}")
+    raise Fail(f"download failed for {url}: {last}")
 
 
 # --------------------------------------------------------------------------
@@ -351,7 +417,7 @@ def npm_lock(cfg, version, pkgdir):
     url = f"https://registry.npmjs.org/{pkg}/-/{base}-{version}.tgz"
     with tempfile.TemporaryDirectory() as td:
         tgz = os.path.join(td, "p.tgz")
-        urllib.request.urlretrieve(url, tgz)
+        download_file(url, tgz)
         with tarfile.open(tgz) as t:
             data = t.extractfile("package/package.json").read()
     open(os.path.join(pkgdir, "package.json"), "wb").write(data)
