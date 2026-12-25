@@ -4,6 +4,7 @@
   Interactive:
     pkg-mirror --fill   [PKG ...]   download missing sources into the mirror (hash-verified)
     pkg-mirror --status [PKG ...]   show which sources are in the mirror
+    pkg-mirror --fill/--status/--prune --latest   include the newest upstream version of each package
     pkg-mirror --prune  [--keep N] [--ttl 30d] [--grace DAYS] [--yes]
                                     remove outdated files (dry run unless --yes)
     pkg-mirror --rehash PKG ...     accept what upstream serves now: rewrite the source hash in
@@ -32,12 +33,20 @@ Only the current system's sources are fetched unless --all-systems is given. Eve
 verified against the hash in meta.json before it is stored (checked with a throwaway private
 Nix store: no daemon needed, nothing left behind), so a bad download never enters the mirror.
 
+Two versions of every package are kept live (never pruned): the one pinned in meta.json, for building,
+and the newest upstream release (--latest; on by default for --sync/--daemon, --no-latest to disable), so
+that `pkg-update --trial/--update` finds the new version in the mirror and validates it quickly. The newest
+version has no recorded hash yet: it is downloaded from upstream, checked to be a readable archive, and its
+hash is recorded in state.json (the same trust model as pkg-update's first download). Failing to fetch it
+never fails a sync. Packages pinned to a commit are not followed; sources marked "fixed" are skipped.
+
 Outdated files (no package refers to their URL any more) are removed once they have been
 outdated for --ttl (e.g. 30d), except the --keep N newest per source (rollback copies).
 Prune never runs when the repo yields no sources at all.
 Downloads use curl and honour http(s)_proxy; --rate limits bandwidth (e.g. 5m).
 """
 import argparse
+import concurrent.futures as cf
 import fcntl
 import importlib.machinery
 import importlib.util
@@ -165,6 +174,84 @@ def sources(names, all_systems):
                        "meta": meta_path}
 
 
+def system_wanted(item, all_systems):
+    return all_systems or not (SYSTEM_KEY.match(item["key"]) and item["key"] != HOST_SYSTEM)
+
+
+def latest_version(upd, cfg):
+    """Newest upstream version of a tracked package (replaced in the tests)."""
+    return upd.latest_upstream(cfg["src"])
+
+
+def latest_items(names):
+    """Sources of the newest upstream version of every tracked package whose newest version is newer
+    than the pinned one. Returns (items for ALL systems, report {name: {current, newest} | {current, error}}).
+
+    Items carry the pinned hash only for its algorithm; `latest` holds the version."""
+    upd = load_updater()
+    tracked = [(n, c) for n, c in sorted(upd.SOURCES.items())
+               if (not names or n in names) and c["src"][0] != "github-commit"]
+
+    def look(nc):
+        name, cfg = nc
+        try:
+            return name, cfg, latest_version(upd, cfg), None
+        except Exception as e:  # network, API limit, odd upstream: never fatal
+            return name, cfg, None, str(e).splitlines()[0][:200] if str(e) else repr(e)
+
+    with cf.ThreadPoolExecutor(8) as ex:
+        found = list(ex.map(look, tracked))
+
+    items, report = [], {}
+    for name, cfg, new, err in found:
+        meta_path = os.path.join(REPO, "pkgs", cfg["dir"], "meta.json")
+        meta = json.load(open(meta_path))
+        cur = meta["version"]
+        if err:
+            report[name] = {"current": cur, "error": err}
+            continue
+        report[name] = {"current": cur, "newest": new}
+        if not upd.is_newer(cur, new):
+            continue
+        for key, src in meta.get("sources", {}).items():
+            if src.get("fixed") or not src.get("hash"):
+                continue
+            try:
+                url, unpack = upd.source_url(src, new)
+                cur_url, _ = upd.source_url(src, cur)
+            except Exception:
+                continue
+            if url == cur_url:  # not versioned in the URL (a branch): nothing newer to fetch
+                continue
+            items.append({"name": name, "key": key, "url": url, "unpack": unpack, "hash": src["hash"],
+                          "meta": meta_path, "latest": new})
+    return items, report
+
+
+def collect_latest(names, state_dir, write_state):
+    """Newest-version items plus the URLs prune must treat as current.
+
+    A package whose lookup failed this time keeps the URLs recorded by the previous run in
+    state.json, so a failing API cannot make last run's newest files look outdated.
+    Returns (items for all systems, referenced [{'url': ...}], report)."""
+    items, report = latest_items(names)
+    path = os.path.join(state_dir, "state.json")
+    state = read_json(path, {})
+    prev = state.get("latest", {})
+    new_state = {}
+    for it in items:
+        e = new_state.setdefault(it["name"], {"version": it["latest"], "urls": []})
+        e["urls"].append(it["url"])
+    for name, r in report.items():
+        if "error" in r and name in prev:
+            new_state[name] = prev[name]
+    if write_state:
+        state["latest"] = new_state
+        write_json_atomic(path, state)
+    referenced = [{"url": u} for e in new_state.values() for u in e["urls"]]
+    return items, referenced, report
+
+
 def dest_path(root, url):
     u = urllib.parse.urlsplit(url)
     return os.path.join(root, u.netloc, u.path.lstrip("/"))
@@ -208,7 +295,7 @@ def cmd_fill(root, items, scratch=None):
     res = {"downloaded": [], "present": 0, "failed": []}
     for it in items:
         d = dest_path(root, it["url"])
-        label = f"{it['name']} ({it['key']})"
+        label = f"{it['name']} ({it['key']})" + (f" newest {it['latest']}" if it.get("latest") else "")
         if os.path.isfile(d):
             res["present"] += 1
             continue
@@ -222,7 +309,15 @@ def cmd_fill(root, items, scratch=None):
                 res["failed"].append({"name": it["name"], "url": it["url"], "error": err or "download failed"})
                 continue
             got = actual_hash(tmp, it, scratch)
-            if got != it["hash"]:
+            if it.get("latest"):
+                # newest upstream version: no hash is recorded yet, so check that it is a readable
+                # archive/file and record what we saw
+                if got is None:
+                    log("  FAILED: not a readable archive (not stored)")
+                    res["failed"].append({"name": it["name"], "url": it["url"], "error": "unreadable download"})
+                    continue
+                res.setdefault("hashes", {})[os.path.relpath(d, root)] = got
+            elif got != it["hash"]:
                 log("  FAILED: hash does not match meta.json (not stored)")
                 log(f"    meta.json: {it['hash']}")
                 log(f"    upstream : {got}")
@@ -244,7 +339,8 @@ def cmd_status(root, items):
     for it in items:
         have = present(root, it)
         miss += not have
-        log(f"{'ok     ' if have else 'MISSING'}  {it['name']:<22} {it['key']:<14} {it['url']}")
+        tag = f"  [newest {it['latest']}]" if it.get("latest") else ""
+        log(f"{'ok     ' if have else 'MISSING'}  {it['name']:<22} {it['key']:<14} {it['url']}{tag}")
     log(f"\n{len(items) - miss} of {len(items)} sources in {root}")
     return 1 if miss else 0
 
@@ -470,16 +566,37 @@ def cmd_sync(a, root):
             write_json_atomic(os.path.join(state_dir, "status.json"), status)
             return 1
         fill = cmd_fill(root, items, scratch)
+
+        newest = {"downloaded": [], "present": 0, "failed": []}
+        pending = []
+        if a.latest:
+            log("\n-- newest upstream versions")
+            l_all, l_ref, l_report = collect_latest(set(), state_dir, True)
+            referenced += l_ref
+            pending = [{"name": n, **r} for n, r in sorted(l_report.items()) if r.get("newest") and r["newest"] != r["current"]]
+            errors = {n: r["error"] for n, r in l_report.items() if "error" in r}
+            for n, e in errors.items():
+                log(f"{n}: lookup failed: {e}")
+            newest = cmd_fill(root, [it for it in l_all if system_wanted(it, a.all_systems)], scratch)
+            if newest.get("hashes"):
+                st = read_json(os.path.join(state_dir, "state.json"), {})
+                st.setdefault("latest_hashes", {}).update(newest["hashes"])
+                write_json_atomic(os.path.join(state_dir, "state.json"), st)
+            status["latest_errors"] = errors
+
         log("\n-- prune")
         pr = cmd_prune(root, referenced, True, a.keep, a.grace, parse_duration(a.ttl), state_dir)
     finally:
         rmtree_force(scratch)
     status.update(ok=not fill["failed"], downloaded=len(fill["downloaded"]), present=fill["present"],
                   failed=fill["failed"], pruned=pr["deleted"], freed_bytes=pr["freed"],
-                  outdated_kept=pr["outdated"] - pr["deleted"], finished=now())
+                  outdated_kept=pr["outdated"] - pr["deleted"], finished=now(),
+                  latest_enabled=bool(a.latest), latest_pending=pending,
+                  latest_downloaded=len(newest["downloaded"]), latest_failed=newest["failed"])
     write_json_atomic(os.path.join(state_dir, "status.json"), status)
     log(f"== sync finished: {len(fill['downloaded'])} new, {len(fill['failed'])} failed, "
-        f"{pr['deleted']} pruned ({human(pr['freed'])}), {pr['outdated'] - pr['deleted']} outdated kept")
+        + (f"{len(newest['downloaded'])} newest fetched ({len(newest['failed'])} failed), " if a.latest else "")
+        + f"{pr['deleted']} pruned ({human(pr['freed'])}), {pr['outdated'] - pr['deleted']} outdated kept")
     return 0 if status["ok"] else 1
 
 
@@ -529,6 +646,9 @@ def main():
                     help="do not delete outdated files modified in the last DAYS days")
     ap.add_argument("--ttl", default="0", metavar="DURATION",
                     help="delete outdated files only after they have been outdated this long (30d, 12h, ...)")
+    ap.add_argument("--latest", action="store_true",
+                    help="also mirror the newest upstream version of each package (default for --sync/--daemon)")
+    ap.add_argument("--no-latest", action="store_true", help="--sync/--daemon: only mirror the pinned versions")
     ap.add_argument("--interval", default="6h", metavar="DURATION", help="--daemon: time between syncs (default 6h)")
     ap.add_argument("--rate", metavar="RATE", help="limit download bandwidth, curl syntax (e.g. 5m)")
     a = ap.parse_args()
@@ -544,6 +664,8 @@ def main():
         print(e, file=sys.stderr)
         return 2
 
+    if a.sync or a.daemon:
+        a.latest = not a.no_latest  # the service follows upstream unless told not to
     if a.sync:
         os.makedirs(root, exist_ok=True)
         return cmd_sync(a, root)
@@ -555,6 +677,14 @@ def main():
     if a.packages and not items:
         print("no matching sources (is the package migrated to meta.json?)", file=sys.stderr)
         return 2
+    latest_ref = []
+    if a.latest and (a.fill or a.status or a.prune):
+        sd = os.path.abspath(a.state_dir) if a.state_dir else os.path.join(root, STATE_NAME)
+        l_all, latest_ref, l_report = collect_latest(set() if a.prune else set(a.packages), sd, False)
+        items += [it for it in l_all if system_wanted(it, a.all_systems)]
+        for n, r in sorted(l_report.items()):
+            if "error" in r:
+                log(f"{n}: newest-version lookup failed: {r['error']}")
     if a.fill:
         os.makedirs(root, exist_ok=True)
         return 1 if cmd_fill(root, items)["failed"] else 0
@@ -572,6 +702,7 @@ def main():
         if not referenced:
             print("the repository yields no sources: refusing to prune", file=sys.stderr)
             return 2
+        referenced += latest_ref
         cmd_prune(root, referenced, a.yes, a.keep, a.grace, ttl, os.path.abspath(a.state_dir) if a.state_dir else None)
         return 0
     if a.rules:

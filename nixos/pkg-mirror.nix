@@ -23,6 +23,7 @@ let
   syncArgs =
     [ "--sync" "--dir" cfg.dataDir "--state-dir" cfg.stateDir "--ttl" cfg.ttl "--keep" (toString cfg.keep) ]
     ++ lib.optionals (cfg.repository.url != null) [ "--git" cfg.repository.url "--branch" cfg.repository.branch ]
+    ++ lib.optional (!cfg.trackLatest) "--no-latest"
     ++ lib.optional cfg.allSystems "--all-systems"
     ++ lib.optionals (cfg.rateLimit != null) [ "--rate" cfg.rateLimit ]
     ++ cfg.extraArgs;
@@ -101,6 +102,29 @@ in
       description = "Always keep this many of the newest outdated files per source (rollback copies), even past the ttl.";
     };
 
+    trackLatest = mkOption {
+      type = types.bool;
+      default = true;
+      description = ''
+        Besides the version pinned in each meta.json (for building), also mirror the newest upstream
+        release of every package, so `pkg-update --trial/--update` finds the new version in the mirror
+        and validates it quickly. Both versions are never pruned. The newest version has no recorded
+        hash yet: it is downloaded from upstream, checked to be a readable archive, and its hash is
+        written to state.json. A failed lookup or download never fails the sync.
+      '';
+    };
+
+    environmentFile = mkOption {
+      type = types.nullOr types.path;
+      default = null;
+      example = "/run/secrets/pkg-mirror.env";
+      description = ''
+        File with extra environment variables for the sync, e.g. `GITHUB_TOKEN=...`. Looking up the
+        newest versions makes one GitHub API call per package every sync, which can exceed the 60
+        requests per hour that unauthenticated clients behind one address get; a token lifts that.
+      '';
+    };
+
     allSystems = mkOption {
       type = types.bool;
       default = false;
@@ -174,7 +198,9 @@ in
         HOME = cfg.stateDir;
         XDG_CACHE_HOME = "${cfg.stateDir}/cache";
       };
-      serviceConfig = {
+      serviceConfig = lib.optionalAttrs (cfg.environmentFile != null) {
+        EnvironmentFile = cfg.environmentFile;
+      } // {
         Type = "oneshot";
         User = cfg.user;
         Group = cfg.group;

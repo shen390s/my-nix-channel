@@ -169,9 +169,24 @@ The flake exports `nixosModules.pkg-mirror` (`nixos/pkg-mirror.nix`) and the pac
 ```
 
 Each sync (1) fetches the repository and reads every `pkgs/*/*/meta.json`, (2) downloads
-the sources that are missing, verified against their hashes, (3) deletes files no package
-refers to any more once they have been outdated for `ttl`, except the `keep` newest per
-source, and (4) writes `status.json`. The TTL clock starts the first time a sync sees a file
+the sources that are missing, verified against their hashes, (3) asks upstream for the newest
+release of every package and downloads that too (`trackLatest`, on by default), (4) deletes
+files no package refers to any more once they have been outdated for `ttl`, except the `keep`
+newest per source, and (5) writes `status.json`.
+
+**Two versions per package stay live and are never pruned**: the one pinned in `meta.json`,
+used for building, and the newest upstream release, so that `tools/pkg-update --trial` or
+`--update` finds the new version in the mirror (a `mirror hit`) and validates it (hash, build,
+smoke test) without waiting for the download. The pinned version has a recorded hash and is
+verified against it. The newest has none yet, so it is checked to be a readable archive and
+its hash is recorded in `state.json` (`latest_hashes`), the same trust model as the first
+download in `pkg-update`. When you bump a package, the old pinned version becomes outdated and
+follows the `ttl`. A failed lookup or download of the newest version (an API limit, an asset
+that is not uploaded yet) never fails the sync; it appears in `status.json` as
+`latest_errors` / `latest_failed`, and last run's newest files stay protected. Packages
+pinned to a commit (`hermes-agent`) are not followed. Set `services.pkg-mirror.environmentFile`
+to a file containing `GITHUB_TOKEN=...` if the GitHub API rate limit (60 requests per hour per
+address) gets in the way. The TTL clock starts the first time a sync sees a file
 outdated and restarts if it becomes current again; it is kept in `<stateDir>/state.json`, so
 keep `stateDir` on local disk and carry it over when the machine is rebuilt. Without
 `repository.url` the package list is the snapshot baked into the package, which changes only
@@ -180,7 +195,9 @@ when the package is rebuilt.
 ```bash
 systemctl start pkg-mirror-sync        # sync now (non-zero exit when a source failed)
 systemctl list-timers pkg-mirror-sync
-curl http://<host>/status.json         # last run: ok, downloaded, failed[], pruned, revision
+curl http://<host>/status.json         # last run: ok, downloaded, failed[], pruned, revision,
+                                       # latest_pending (newer upstream versions), latest_downloaded, latest_failed
+tools/pkg-mirror --fill --latest       # the same two-version fill by hand (also --status / --prune --latest)
 journalctl -u pkg-mirror-sync
 sudo -u pkg-mirror pkg-mirror --dir <dataDir> --state-dir <stateDir> --status   # manual runs as the service user
 ```
