@@ -1,6 +1,15 @@
 {pkgs, uv2nix ? null, pyproject-nix ? null, pyproject-build-systems ? null, npm-lockfile-fix-pkg ? null, ...}:
 with pkgs;
 let
+  # Mirror-aware fetchers (configured by ./mirrors.json). Every package built
+  # through `callPackage` below gets them in place of nixpkgs' fetchurl,
+  # fetchzip and fetchFromGitHub.
+  mirror = import ./lib/mirror.nix { inherit pkgs; };
+  fetchurl = mirror.fetchurl;
+  fetchzip = mirror.fetchzip;
+  fetchFromGitHub = mirror.fetchFromGitHub;
+  callPackage = lib.callPackageWith (pkgs // { inherit fetchurl fetchzip fetchFromGitHub; });
+
   cedro = callPackage ./pkgs/c/cedro/package.nix {};
   capnpc = callPackage ./pkgs/c/capnpc/package.nix {};
   gost-ctl = callPackage ./pkgs/g/gost-ctl/package.nix {};
@@ -80,6 +89,7 @@ let
   claude-agent-acp = callPackage ./pkgs/c/claude-agent-acp/package.nix {};
   texcraft = callPackage ./pkgs/t/texcraft/package.nix {};
   retex = callPackage ./pkgs/r/retex/package.nix {};
+  pkg-mirror = callPackage ./pkgs/p/pkg-mirror/package.nix {};
   hermes-agent = callPackage ./pkgs/h/hermes-agent/package.nix {
     uv2nix = uv2nix;
     pyproject-nix = pyproject-nix;
@@ -120,6 +130,7 @@ in
   claude-agent-acp = claude-agent-acp;
   texcraft = texcraft;
   retex = retex;
+  pkg-mirror = pkg-mirror;
   hermes-agent = hermes-agent;
   libcello_debug = libcello_debug;
   packcc = packcc_main;

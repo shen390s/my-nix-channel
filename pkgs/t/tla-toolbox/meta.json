@@ -7,10 +7,13 @@
     "src": {
       "url": "https://github.com/tlaplus/tlaplus/releases/download/v{version}/TLAToolbox-{version}-linux.gtk.x86_64.zip",
       "unpack": true,
-      "hash": "sha256-q4i2AswcvDeyQHwIYmwJ/OwubRRtQ6u2Dq5lnLW6ghM="
+      "hash": "sha256-KQ0gne8VyJAHM7Ux9PIFUMqv4PyYTJvG21ZFa1n01eg="
     }
   },
   "update": {
-    "src": ["github", "tlaplus/tlaplus"]
+    "src": [
+      "github",
+      "tlaplus/tlaplus"
+    ]
   }
 }

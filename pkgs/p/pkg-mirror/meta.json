@@ -1,0 +1,6 @@
+{
+  "version": "1.0.0",
+  "description": "Hash-verified local mirror of this channel's package sources, with auto sync and TTL cleanup",
+  "homepage": "https://github.com/shen390s/my-nix-channel",
+  "license": "mit"
+}

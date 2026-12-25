@@ -1,0 +1,590 @@
+#!/usr/bin/env python3
+"""pkg-mirror: build, keep in sync and serve a local mirror of the package sources.
+
+  Interactive:
+    pkg-mirror --fill   [PKG ...]   download missing sources into the mirror (hash-verified)
+    pkg-mirror --status [PKG ...]   show which sources are in the mirror
+    pkg-mirror --prune  [--keep N] [--ttl 30d] [--grace DAYS] [--yes]
+                                    remove outdated files (dry run unless --yes)
+    pkg-mirror --rehash PKG ...     accept what upstream serves now: rewrite the source hash in
+                                    meta.json (after you reviewed the change) and store the file
+    pkg-mirror --serve              serve the mirror over HTTP (default 127.0.0.1:8080)
+    pkg-mirror --rules / --write-rules   print / merge the mirrors.json rules for this mirror
+
+  Service (what the NixOS module runs):
+    pkg-mirror --sync               one cycle: refresh the repo (--git), fill, prune outdated
+                                    files after the TTL, write status.json; exit 1 if a source failed
+    pkg-mirror --daemon             --sync every --interval (default 6h) until SIGTERM
+
+Layout: <dir>/<host>/<path of the original URL>, e.g.
+  <dir>/github.com/AlexsJones/llmfit/archive/v1.1.27.tar.gz
+so one rewrite rule per host (https://github.com/ -> http://mirror/github.com/)
+makes lib/mirror.nix try the mirror first and upstream last. Bookkeeping lives in
+<dir>/.pkg-mirror/ (state.json, status.json, lock, repo/); it is never pruned or served
+except status.json.
+
+Where things come from:
+  --dir DIR     mirror directory      ($PKG_MIRROR_DIR, default /data/bigstore/pkg-mirror)
+  --repo PATH   checkout with pkgs/*/*/meta.json  ($PKG_REPO, default: the repo this script is in)
+  --git URL     keep a shallow clone of URL (--branch B) in the state dir and use it as the repo;
+                fetched at the start of every --sync. An unreachable remote keeps the last checkout.
+Only the current system's sources are fetched unless --all-systems is given. Every file is
+verified against the hash in meta.json before it is stored (checked with a throwaway private
+Nix store: no daemon needed, nothing left behind), so a bad download never enters the mirror.
+
+Outdated files (no package refers to their URL any more) are removed once they have been
+outdated for --ttl (e.g. 30d), except the --keep N newest per source (rollback copies).
+Prune never runs when the repo yields no sources at all.
+Downloads use curl and honour http(s)_proxy; --rate limits bandwidth (e.g. 5m).
+"""
+import argparse
+import fcntl
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+
+SCRIPT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_DIR = os.environ.get("PKG_MIRROR_DIR", "/data/bigstore/pkg-mirror")
+SYSTEM_KEY = re.compile(r"^(x86_64|aarch64|i686)-(linux|darwin)$")
+HOST_SYSTEM = "x86_64-linux"
+STATE_NAME = ".pkg-mirror"
+NIX = ["nix", "--extra-experimental-features", "nix-command"]
+
+REPO = os.environ.get("PKG_REPO") or SCRIPT_ROOT  # set from --repo / --git in main()
+RATE = None                                       # curl --limit-rate
+
+
+def now():
+    return float(os.environ.get("PKG_MIRROR_NOW") or time.time())  # override for tests
+
+
+def log(msg=""):
+    print(msg, flush=True)
+
+
+# --------------------------------------------------------------------------
+# small helpers
+# --------------------------------------------------------------------------
+def parse_duration(s):
+    """'30d' '12h' '45m' '90s' or plain seconds -> seconds."""
+    if s is None:
+        return 0
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([smhdw]?)\s*", str(s))
+    if not m:
+        raise ValueError(f"bad duration {s!r} (use e.g. 30d, 12h, 45m)")
+    return float(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}[m.group(2)]
+
+
+def human(n):
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if n < 1024 or unit == "GiB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+
+
+def human_age(seconds):
+    for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
+        if seconds >= size:
+            return f"{seconds / size:.1f}{unit}"
+    return f"{seconds:.0f}s"
+
+
+def sh(cmd, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+
+
+def rmtree_force(path):
+    """rmtree that copes with read-only trees (Nix store paths are 0555)."""
+    def fix(func, p, _exc):
+        os.chmod(os.path.dirname(p), 0o755)
+        os.chmod(p, 0o755)
+        func(p)
+    shutil.rmtree(path, onerror=fix)
+
+
+def write_json_atomic(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=2, sort_keys=True)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def read_json(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+# --------------------------------------------------------------------------
+# sources
+# --------------------------------------------------------------------------
+def load_updater():
+    """pkg-update owns source_url(); it must look at the same repo we do."""
+    os.environ["PKG_REPO"] = REPO
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pkg-update")
+    loader = importlib.machinery.SourceFileLoader("pkgupdate", path)
+    spec = importlib.util.spec_from_loader("pkgupdate", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def sources(names, all_systems):
+    """Every fetchable source as a dict: name, key, url, unpack, hash, meta."""
+    base = os.path.join(REPO, "pkgs")
+    if not os.path.isdir(base):
+        return
+    upd = load_updater()
+    for letter in sorted(os.listdir(base)):
+        for name in sorted(os.listdir(os.path.join(base, letter))):
+            meta_path = os.path.join(base, letter, name, "meta.json")
+            if not os.path.exists(meta_path) or (names and name not in names):
+                continue
+            meta = json.load(open(meta_path))
+            for key, src in meta.get("sources", {}).items():
+                if not src.get("hash"):
+                    continue
+                if not all_systems and SYSTEM_KEY.match(key) and key != HOST_SYSTEM:
+                    continue
+                url, unpack = upd.source_url(src, meta["version"])
+                yield {"name": name, "key": key, "url": url, "unpack": unpack, "hash": src["hash"],
+                       "meta": meta_path}
+
+
+def dest_path(root, url):
+    u = urllib.parse.urlsplit(url)
+    return os.path.join(root, u.netloc, u.path.lstrip("/"))
+
+
+def present(root, item):
+    return os.path.isfile(dest_path(root, item["url"]))
+
+
+# --------------------------------------------------------------------------
+# download + verify
+# --------------------------------------------------------------------------
+def actual_hash(path, item, scratch=None):
+    """Hash of the file at `path`, computed the way Nix checks it (None on error).
+
+    Archives that Nix unpacks are hashed with `nix store prefetch-file --unpack` against a
+    throwaway store under `scratch`, so the daemon is not needed and nothing stays behind."""
+    algo = item["hash"].split("-")[0]
+    if item["unpack"]:
+        td = tempfile.mkdtemp(prefix="verify.", dir=scratch)
+        try:
+            p = sh(NIX + ["store", "prefetch-file", "--json", "--unpack", "--hash-type", algo,
+                          "--store", f"local?root={td}/store", "file://" + path])
+            return json.loads(p.stdout)["hash"] if p.returncode == 0 else None
+        finally:
+            rmtree_force(td)
+    p = sh(NIX + ["hash", "file", "--sri", "--type", algo, path])
+    return p.stdout.strip() if p.returncode == 0 else None
+
+
+def download(url, tmp):
+    cmd = ["curl", "-fL", "--retry", "3", "--connect-timeout", "20", "-o", tmp]
+    if RATE:
+        cmd += ["--limit-rate", RATE]
+    p = sh(cmd + [url])
+    return p.returncode == 0, p.stderr.strip()[-200:]
+
+
+def cmd_fill(root, items, scratch=None):
+    """Download what is missing. Returns {'downloaded': [...], 'present': n, 'failed': [...]}."""
+    res = {"downloaded": [], "present": 0, "failed": []}
+    for it in items:
+        d = dest_path(root, it["url"])
+        label = f"{it['name']} ({it['key']})"
+        if os.path.isfile(d):
+            res["present"] += 1
+            continue
+        os.makedirs(os.path.dirname(d), exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(d)) as td:
+            tmp = os.path.join(td, "download")
+            log(f"{label}: downloading {it['url']}")
+            ok, err = download(it["url"], tmp)
+            if not ok:
+                log(f"  FAILED: {err}")
+                res["failed"].append({"name": it["name"], "url": it["url"], "error": err or "download failed"})
+                continue
+            got = actual_hash(tmp, it, scratch)
+            if got != it["hash"]:
+                log("  FAILED: hash does not match meta.json (not stored)")
+                log(f"    meta.json: {it['hash']}")
+                log(f"    upstream : {got}")
+                log("    upstream changed (moved branch or re-published asset). If the change is expected,")
+                log(f"    review it and run: pkg-mirror --rehash {it['name']}")
+                res["failed"].append({"name": it["name"], "url": it["url"], "error": "hash mismatch",
+                                      "expected": it["hash"], "upstream": got})
+                continue
+            os.replace(tmp, d)
+            os.chmod(d, 0o644)
+            log(f"  stored {os.path.relpath(d, root)} ({os.path.getsize(d) // 1024} KiB)")
+            res["downloaded"].append(it["name"])
+    log(f"\n{len(res['downloaded'])} downloaded, {res['present']} already present, {len(res['failed'])} failed")
+    return res
+
+
+def cmd_status(root, items):
+    miss = 0
+    for it in items:
+        have = present(root, it)
+        miss += not have
+        log(f"{'ok     ' if have else 'MISSING'}  {it['name']:<22} {it['key']:<14} {it['url']}")
+    log(f"\n{len(items) - miss} of {len(items)} sources in {root}")
+    return 1 if miss else 0
+
+
+# --------------------------------------------------------------------------
+# prune (grace / keep / ttl)
+# --------------------------------------------------------------------------
+def group_key(rel):
+    """Files that are versions of one thing share a key: digits collapse to '#'
+    (llmfit/archive/v1.1.26.tar.gz and .../v1.1.27.tar.gz -> same group)."""
+    return re.sub(r"\d+", "#", rel)
+
+
+def walk_files(root):
+    """Regular files in the mirror (never symlinks, never the .pkg-mirror state dir)."""
+    for dp, dns, fns in os.walk(root):
+        if dp == root:
+            dns[:] = [d for d in dns if d != STATE_NAME]
+        for fn in fns:
+            fp = os.path.abspath(os.path.join(dp, fn))
+            if os.path.islink(fp) or not os.path.isfile(fp):
+                continue
+            yield fp
+
+
+def cmd_prune(root, referenced, yes, keep=0, grace_days=0, ttl=0, state_dir=None):
+    """Remove mirror files that no package refers to any more.
+
+    referenced  sources of ALL systems (a file filled with --all-systems is never stale)
+    keep        keep the N newest outdated files per group (rollback copies)
+    grace_days  never delete an outdated file modified within this many days (by mtime)
+    ttl         seconds a file must have been outdated before it is deleted; the clock starts the
+                first time a run sees it outdated (state.json) and stops if it becomes current again
+    Returns {'deleted': n, 'freed': bytes, 'outdated': n, 'kept_current': n}."""
+    if not os.path.isdir(root):
+        log(f"mirror directory {root} does not exist")
+        return {"deleted": 0, "freed": 0, "outdated": 0, "kept_current": 0}
+    state_path = os.path.join(state_dir or os.path.join(root, STATE_NAME), "state.json")
+    state = read_json(state_path, {})
+    first_seen = state.get("outdated_since", {})
+    t = now()
+
+    live = {os.path.abspath(dest_path(root, it["url"])) for it in referenced}
+    stale, kept_live, kept_live_size = [], 0, 0
+    for fp in walk_files(root):
+        st = os.stat(fp)
+        if fp in live:
+            kept_live += 1
+            kept_live_size += st.st_size
+        else:
+            stale.append((fp, st.st_size, st.st_mtime))
+
+    new_first_seen = {}
+    for fp, _, _ in stale:
+        rel = os.path.relpath(fp, root)
+        new_first_seen[rel] = first_seen.get(rel, t)  # becoming current again drops the entry
+
+    reasons = {}
+    if keep > 0:
+        groups = {}
+        for fp, size, mt in stale:
+            groups.setdefault(group_key(os.path.relpath(fp, root)), []).append((mt, fp))
+        for members in groups.values():
+            for _, fp in sorted(members, reverse=True)[:keep]:
+                reasons[fp] = f"within the newest {keep} outdated of its kind (--keep {keep})"
+    cutoff = t - grace_days * 86400
+    for fp, size, mt in stale:
+        if fp in reasons:
+            continue
+        rel = os.path.relpath(fp, root)
+        if grace_days > 0 and mt > cutoff:
+            reasons[fp] = f"younger than {grace_days} days"
+        elif ttl > 0 and t - new_first_seen[rel] < ttl:
+            left = ttl - (t - new_first_seen[rel])
+            reasons[fp] = f"outdated for {human_age(t - new_first_seen[rel])}, deleted in {human_age(left)} (ttl)"
+
+    doomed = [(fp, size) for fp, size, mt in sorted(stale) if fp not in reasons]
+    for fp, size, mt in sorted(stale):
+        if fp in reasons:
+            log(f"keep     {os.path.relpath(fp, root)}  [{reasons[fp]}]")
+    freed = 0
+    for fp, size in doomed:
+        log(("deleting " if yes else "stale    ") + os.path.relpath(fp, root) + f"  ({human(size)})")
+        freed += size
+        if yes:
+            os.remove(fp)
+            new_first_seen.pop(os.path.relpath(fp, root), None)
+    if yes:  # drop empty directories, never the root or the state dir
+        for dp, dns, _ in sorted(os.walk(root), reverse=True):
+            if dp != root and STATE_NAME not in dp.split(os.sep) and not os.listdir(dp):
+                os.rmdir(dp)
+        state["outdated_since"] = new_first_seen
+        write_json_atomic(state_path, state)
+    log(f"\n{kept_live} current file(s) kept ({human(kept_live_size)}); {len(stale)} outdated: "
+        f"{len(doomed)} {'deleted' if yes else 'to delete'} ({human(freed)}), {len(stale) - len(doomed)} retained"
+        + ("" if yes or not doomed else " (rerun with --yes)"))
+    return {"deleted": len(doomed) if yes else 0, "freed": freed if yes else 0,
+            "outdated": len(stale), "kept_current": kept_live}
+
+
+# --------------------------------------------------------------------------
+# rehash / rules
+# --------------------------------------------------------------------------
+def cmd_rehash(root, items):
+    """Accept the content upstream serves now: rewrite source hashes in meta.json.
+
+    A changed hash can be a moved branch or a re-published release, but also a
+    tampered download, so this only runs for packages named on the command line."""
+    changed = 0
+    for it in items:
+        dest_dir = os.path.dirname(dest_path(root, it["url"]))
+        os.makedirs(dest_dir, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=dest_dir) as td:  # same filesystem as the destination
+            tmp = os.path.join(td, "download")
+            log(f"{it['name']} ({it['key']}): downloading {it['url']}")
+            ok, err = download(it["url"], tmp)
+            if not ok:
+                log(f"  FAILED: {err}")
+                continue
+            got = actual_hash(tmp, it)
+            if got is None:
+                log("  FAILED: could not compute the hash")
+                continue
+            if got == it["hash"]:
+                log("  unchanged")
+            else:
+                meta = json.load(open(it["meta"]))
+                meta["sources"][it["key"]]["hash"] = got
+                with open(it["meta"], "w") as f:
+                    json.dump(meta, f, indent=2, ensure_ascii=False)
+                    f.write("\n")
+                subprocess.run(["git", "add", it["meta"]], cwd=os.path.dirname(it["meta"]), capture_output=True)
+                log(f"  {it['hash']}\n  -> {got}  (meta.json updated)")
+                changed += 1
+            os.replace(tmp, dest_path(root, it["url"]))
+            os.chmod(dest_path(root, it["url"]), 0o644)
+    log(f"\n{changed} hash(es) rewritten. Review `git diff --cached`, then rebuild the package(s)"
+        " (dependency hashes such as cargoHash may need `pkg-update --update` too).")
+    return 0
+
+
+def rules(items, base_url):
+    hosts = sorted({urllib.parse.urlsplit(it["url"]).netloc for it in items})
+    return [{"from": f"https://{h}/", "to": [f"{base_url.rstrip('/')}/{h}/"], "original": "last"} for h in hosts]
+
+
+def cmd_write_rules(items, base_url):
+    path = os.path.join(REPO, "mirrors.json")
+    cfg = json.load(open(path))
+    new = rules(items, base_url)
+    keep = [r for r in cfg.get("rewrites", []) if r["from"] not in {n["from"] for n in new}]
+    cfg["rewrites"] = keep + new
+    with open(path, "w") as f:
+        json.dump(cfg, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    log(f"mirrors.json: {len(new)} rule(s) for {base_url} written (git add it: flakes only see tracked files)")
+
+
+# --------------------------------------------------------------------------
+# sync / daemon
+# --------------------------------------------------------------------------
+def refresh_repo(state_dir, url, branch):
+    """Shallow clone/fetch `url` into <state>/repo. Returns (path, revision, error|None)."""
+    repo = os.path.join(state_dir, "repo")
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    err = None
+    if os.path.isdir(os.path.join(repo, ".git")):
+        p = sh(["git", "-C", repo, "fetch", "--depth", "1", "origin", branch], env=env, timeout=600)
+        if p.returncode == 0:
+            sh(["git", "-C", repo, "reset", "--hard", "FETCH_HEAD"], env=env)
+        else:
+            err = p.stderr.strip()[-300:]
+    else:
+        if os.path.exists(repo):
+            rmtree_force(repo)
+        p = sh(["git", "clone", "--depth", "1", "--branch", branch, url, repo], env=env, timeout=600)
+        if p.returncode != 0:
+            err = p.stderr.strip()[-300:]
+    rev = sh(["git", "-C", repo, "rev-parse", "--short", "HEAD"]).stdout.strip() if os.path.isdir(repo) else None
+    return repo, rev, err
+
+
+def cmd_sync(a, root):
+    """One cycle. Returns 0 when every source is present, 1 otherwise."""
+    global REPO
+    state_dir = os.path.abspath(a.state_dir) if a.state_dir else os.path.join(root, STATE_NAME)
+    os.makedirs(state_dir, exist_ok=True)
+    lock = open(os.path.join(state_dir, "lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        log("another sync is running, skipping this cycle")
+        return 0
+
+    started = now()
+    status = {"started": started, "ok": False, "repo": REPO, "dir": root}
+    log(f"== sync started {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(started))}")
+    if a.git:
+        repo, rev, err = refresh_repo(state_dir, a.git, a.branch)
+        if err:
+            log(f"git refresh FAILED ({a.git}): {err}")
+            status["git_error"] = err
+        if not os.path.isdir(os.path.join(repo, "pkgs")):
+            status["error"] = "no repository checkout available"
+            log(status["error"])
+            write_json_atomic(os.path.join(state_dir, "status.json"), status)
+            return 1
+        REPO = repo
+        status.update(repo=repo, revision=rev, git=a.git, branch=a.branch)
+        log(f"repo: {a.git} ({a.branch}) at {rev}" + ("  [using the previous checkout]" if err else ""))
+
+    scratch = os.path.join(state_dir, "tmp")
+    if os.path.isdir(scratch):
+        rmtree_force(scratch)  # leftovers of an interrupted run
+    os.makedirs(scratch)
+    try:
+        items = list(sources(set(), a.all_systems))
+        referenced = list(sources(set(), True))
+        status["sources"] = len(items)
+        if not referenced:
+            status["error"] = "the repository yields no sources: nothing filled, nothing pruned"
+            log(status["error"])
+            write_json_atomic(os.path.join(state_dir, "status.json"), status)
+            return 1
+        fill = cmd_fill(root, items, scratch)
+        log("\n-- prune")
+        pr = cmd_prune(root, referenced, True, a.keep, a.grace, parse_duration(a.ttl), state_dir)
+    finally:
+        rmtree_force(scratch)
+    status.update(ok=not fill["failed"], downloaded=len(fill["downloaded"]), present=fill["present"],
+                  failed=fill["failed"], pruned=pr["deleted"], freed_bytes=pr["freed"],
+                  outdated_kept=pr["outdated"] - pr["deleted"], finished=now())
+    write_json_atomic(os.path.join(state_dir, "status.json"), status)
+    log(f"== sync finished: {len(fill['downloaded'])} new, {len(fill['failed'])} failed, "
+        f"{pr['deleted']} pruned ({human(pr['freed'])}), {pr['outdated'] - pr['deleted']} outdated kept")
+    return 0 if status["ok"] else 1
+
+
+def cmd_daemon(a, root):
+    stop = []
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: stop.append(1))
+    interval = parse_duration(a.interval)
+    if interval < 60:
+        log("--interval must be at least 60s")
+        return 2
+    log(f"daemon: syncing every {a.interval}")
+    while not stop:
+        try:
+            cmd_sync(a, root)
+        except Exception as e:  # one bad cycle must not kill the service
+            log(f"sync crashed: {e!r}")
+        waited = 0
+        while waited < interval and not stop:
+            time.sleep(1)
+            waited += 1
+    log("daemon: stopped")
+    return 0
+
+
+# --------------------------------------------------------------------------
+def main():
+    global REPO, RATE
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    g = ap.add_mutually_exclusive_group(required=True)
+    for opt in ("fill", "status", "prune", "serve", "rules", "write-rules", "rehash", "sync", "daemon"):
+        g.add_argument("--" + opt, action="store_true")
+    ap.add_argument("packages", nargs="*", metavar="PKG")
+    ap.add_argument("--dir", default=DEFAULT_DIR, help=f"mirror directory (default {DEFAULT_DIR})")
+    ap.add_argument("--repo", help="checkout with pkgs/*/*/meta.json (default: the repo this script is in)")
+    ap.add_argument("--git", metavar="URL", help="--sync/--daemon: keep a shallow clone of URL as the repo")
+    ap.add_argument("--branch", default="master", help="--git: branch (default master)")
+    ap.add_argument("--state-dir", help="bookkeeping directory (default <dir>/.pkg-mirror)")
+    ap.add_argument("--all-systems", action="store_true", help="also fetch sources of other systems (aarch64, darwin)")
+    ap.add_argument("--url", default="http://127.0.0.1:8080", help="base URL the mirror is served at (rules)")
+    ap.add_argument("--bind", default="127.0.0.1", help="--serve: address (default 127.0.0.1)")
+    ap.add_argument("--port", type=int, default=8080, help="--serve: port")
+    ap.add_argument("--yes", action="store_true", help="--prune: really delete (default is a dry run)")
+    ap.add_argument("--keep", type=int, default=0, metavar="N",
+                    help="keep the N newest outdated versions of each source (rollback copies)")
+    ap.add_argument("--grace", type=int, default=0, metavar="DAYS",
+                    help="do not delete outdated files modified in the last DAYS days")
+    ap.add_argument("--ttl", default="0", metavar="DURATION",
+                    help="delete outdated files only after they have been outdated this long (30d, 12h, ...)")
+    ap.add_argument("--interval", default="6h", metavar="DURATION", help="--daemon: time between syncs (default 6h)")
+    ap.add_argument("--rate", metavar="RATE", help="limit download bandwidth, curl syntax (e.g. 5m)")
+    a = ap.parse_args()
+
+    if a.repo:
+        REPO = os.path.abspath(a.repo)
+    RATE = a.rate
+    root = os.path.abspath(a.dir)
+    try:
+        ttl = parse_duration(a.ttl)
+        parse_duration(a.interval)
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
+
+    if a.sync:
+        os.makedirs(root, exist_ok=True)
+        return cmd_sync(a, root)
+    if a.daemon:
+        os.makedirs(root, exist_ok=True)
+        return cmd_daemon(a, root)
+
+    items = list(sources(set(a.packages), a.all_systems))
+    if a.packages and not items:
+        print("no matching sources (is the package migrated to meta.json?)", file=sys.stderr)
+        return 2
+    if a.fill:
+        os.makedirs(root, exist_ok=True)
+        return 1 if cmd_fill(root, items)["failed"] else 0
+    if a.status:
+        return cmd_status(root, items)
+    if a.rehash:
+        if not a.packages:
+            print("--rehash needs explicit package names (a changed hash must be reviewed)", file=sys.stderr)
+            return 2
+        os.makedirs(root, exist_ok=True)
+        return cmd_rehash(root, items)
+    if a.prune:
+        # a package filter does not apply here: every package's sources count as referenced
+        referenced = list(sources(set(), True))
+        if not referenced:
+            print("the repository yields no sources: refusing to prune", file=sys.stderr)
+            return 2
+        cmd_prune(root, referenced, a.yes, a.keep, a.grace, ttl, os.path.abspath(a.state_dir) if a.state_dir else None)
+        return 0
+    if a.rules:
+        print(json.dumps({"rewrites": rules(items, a.url)}, indent=2))
+        return 0
+    if a.write_rules:
+        cmd_write_rules(items, a.url)
+        return 0
+    if a.serve:
+        os.makedirs(root, exist_ok=True)
+        log(f"serving {root} on http://{a.bind}:{a.port}/ (Ctrl-C to stop)")
+        os.execvp("python3", ["python3", "-m", "http.server", str(a.port), "--bind", a.bind, "--directory", root])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

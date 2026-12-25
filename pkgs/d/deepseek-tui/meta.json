@@ -8,13 +8,16 @@
       "owner": "Hmbown",
       "repo": "CodeWhale",
       "rev": "v{version}",
-      "hash": "sha256-75NJhfu3KMEa60sp929CSXONUvspduxjl/yniO5dlfk="
+      "hash": "sha256-UOSqa7mS083QsYmjAB9XcMgVzTAZH4NCkMAGNF5pPMU="
     }
   },
   "depHashes": {
     "cargoHash": null
   },
   "update": {
-    "src": ["github", "codewhale-hq/Codewhale"]
+    "src": [
+      "github",
+      "codewhale-hq/Codewhale"
+    ]
   }
 }

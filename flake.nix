@@ -35,6 +35,11 @@
           };
         in rec {
           packages = xpkgs;
+          # VM test of the NixOS module (needs KVM): nix build .#checks.x86_64-linux.pkg-mirror -L
+          checks.pkg-mirror = import ./nixos/tests/pkg-mirror.nix {
+            inherit pkgs;
+            module = self.nixosModules.pkg-mirror;
+          };
           defaultPackage = xpkgs.uem;
           devShells.default = pkgs.mkShell {
             nativeBuildInputs = xpkgs.uem.nativeBuildInputs;
@@ -42,5 +47,15 @@
 
           devShell = self.devShells.${system}.default;
         }
-      );
+      )
+      // {
+        # NixOS module for the package source mirror (sync timer + nginx), see nixos/pkg-mirror.nix
+        nixosModules = rec {
+          pkg-mirror = { lib, pkgs, ... }: {
+            imports = [ ./nixos/pkg-mirror.nix ];
+            services.pkg-mirror.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.pkg-mirror;
+          };
+          default = pkg-mirror;
+        };
+      };
 }

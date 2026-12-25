@@ -32,7 +32,7 @@ import tempfile
 import urllib.error
 import urllib.request
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.environ.get("PKG_REPO") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Package data lives next to the package in pkgs/<x>/<name>/meta.json: version,
 # description/homepage/license, per-source url/hash, dependency hashes, and an
@@ -241,15 +241,38 @@ def fetch_targets(text, version, cfg):
     return res
 
 
+def mirror_urls(url):
+    """Candidate URLs for `url` according to mirrors.json (same rules as lib/mirror.nix)."""
+    try:
+        rules = json.load(open(os.path.join(ROOT, "mirrors.json"))).get("rewrites", [])
+    except (OSError, ValueError):
+        rules = []
+    for r in rules:
+        if url.startswith(r["from"]):
+            mirrored = [m + url[len(r["from"]):] for m in r["to"]]
+            where = r.get("original", "last")
+            if where == "first":
+                return [url] + mirrored
+            if where == "never" and mirrored:
+                return mirrored
+            return mirrored + [url]
+    return [url]
+
+
 def prefetch(url, unpack, algo):
-    cmd = ["nix", "store", "prefetch-file", "--json", "--hash-type", algo]
-    if unpack:
-        cmd.append("--unpack")
-    cmd.append(url)
-    p = subprocess.run(cmd, capture_output=True, text=True)
-    if p.returncode != 0:
-        raise Fail(f"prefetch failed for {url}:\n{p.stderr.strip()[-600:]}")
-    return json.loads(p.stdout)["hash"]
+    errors = []
+    for u in mirror_urls(url):
+        cmd = ["nix", "store", "prefetch-file", "--json", "--hash-type", algo]
+        if unpack:
+            cmd.append("--unpack")
+        cmd.append(u)
+        p = subprocess.run(cmd, capture_output=True, text=True)
+        if p.returncode == 0:
+            if u != url:
+                print(f"  (fetched from mirror {u})")
+            return json.loads(p.stdout)["hash"]
+        errors.append(f"{u}:\n{p.stderr.strip()[-300:]}")
+    raise Fail("prefetch failed for " + url + "\n" + "\n".join(errors))
 
 
 # --------------------------------------------------------------------------
