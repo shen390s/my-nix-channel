@@ -6,6 +6,42 @@
     "hashedMirrors: hash-addressed mirrors (<base>/sha256/<hex>), tried after the URLs; nixpkgs' own tarballs.nixos.org stays in the list.",
     "Every download is verified against the hash in meta.json, so a mirror cannot change the content, only its availability."
   ],
-  "rewrites": [],
+  "rewrites": [
+    {
+      "from": "https://github.com/",
+      "to": [
+        "http://172.16.1.27/github.com/"
+      ],
+      "original": "last"
+    },
+    {
+      "from": "https://gitlab.com/",
+      "to": [
+        "http://172.16.1.27/gitlab.com/"
+      ],
+      "original": "last"
+    },
+    {
+      "from": "https://prod.download.cli.kiro.dev/",
+      "to": [
+        "http://172.16.1.27/prod.download.cli.kiro.dev/"
+      ],
+      "original": "last"
+    },
+    {
+      "from": "https://registry.npmjs.org/",
+      "to": [
+        "http://172.16.1.27/registry.npmjs.org/"
+      ],
+      "original": "last"
+    },
+    {
+      "from": "https://vcs.shenrs.eu/",
+      "to": [
+        "http://172.16.1.27/vcs.shenrs.eu/"
+      ],
+      "original": "last"
+    }
+  ],
   "hashedMirrors": []
 }

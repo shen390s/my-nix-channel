@@ -1,28 +1,32 @@
 {
-  "version": "1.42.0",
+  "version": "1.45.7",
   "description": "Ship and run software with isolation by default",
   "homepage": "https://github.com/smol-machines/smolvm",
   "license": "asl20",
   "sources": {
     "x86_64-linux": {
       "url": "https://github.com/smol-machines/smolvm/releases/download/v{version}/smolvm-{version}-linux-x86_64.tar.gz",
-      "hash": "sha256-4irx8l/QnIP2yT5F10f+hTokKMbTCru9Bx6smE6kDuY="
+      "hash": "sha256-JcvM57See6v7W7+p9L8SByf/XKRQGzhoTEsCnOUs16s="
     },
     "aarch64-linux": {
       "url": "https://github.com/smol-machines/smolvm/releases/download/v{version}/smolvm-{version}-linux-arm64.tar.gz",
-      "hash": "sha256-wlHugSH8jJx08OgFJ8U+NjLoSsKZWJg1s9FWOPqOe7E="
+      "hash": "sha256-J9Ce0Hhluv0yGdAY4sglxVTJxuxz7lMlpyxj3NUroms="
     },
     "aarch64-darwin": {
       "url": "https://github.com/smol-machines/smolvm/releases/download/v{version}/smolvm-{version}-darwin-arm64.tar.gz",
-      "hash": "sha256-f5pMte8jCqBbSPh0DcYII1DHvPQN35l+jND0+/L0HFM="
+      "hash": "sha256-ykymO8DV3mpq+Bb1uh73KnkvhZ6Q/SlMVPeh2HiYEmY="
     }
   },
   "update": {
-    "src": ["github", "smol-machines/smolvm"],
+    "src": [
+      "github",
+      "smol-machines/smolvm"
+    ],
     "urls": [
       "https://github.com/smol-machines/smolvm/releases/download/v{v}/smolvm-{v}-linux-x86_64.tar.gz",
       "https://github.com/smol-machines/smolvm/releases/download/v{v}/smolvm-{v}-linux-arm64.tar.gz",
       "https://github.com/smol-machines/smolvm/releases/download/v{v}/smolvm-{v}-darwin-arm64.tar.gz"
     ]
-  }
+  },
+  "depHashes": {}
 }

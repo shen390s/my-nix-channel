@@ -1,19 +1,23 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.1",
   "description": "Glamourous agentic coding for all",
   "homepage": "https://github.com/charmbracelet/crush",
   "license": "fsl11Mit",
   "sources": {
     "x86_64-linux": {
       "url": "https://github.com/charmbracelet/crush/releases/download/v{version}/crush_{version}_Linux_x86_64.tar.gz",
-      "hash": "sha256-JAwPBjXygXQytX6d7NuztV4U/QcWrlHCW3FlmTpCM7k="
+      "hash": "sha256-CM6MuIXDVNCmWFtI5s/BiCKbGS7+MVR1gc1Vo4J5CPM="
     },
     "aarch64-linux": {
       "url": "https://github.com/charmbracelet/crush/releases/download/v{version}/crush_{version}_Linux_arm64.tar.gz",
-      "hash": "sha256-kcOGoj7mRCDsdy8j8Ns7IsaWSjGGWVsa/awnA1AGOdI="
+      "hash": "sha256-mIr2tsSRlAXdWZqQuMer5Rv8FGbLTML6VYncQ9EFUgc="
     }
   },
   "update": {
-    "src": ["github", "charmbracelet/crush"]
-  }
+    "src": [
+      "github",
+      "charmbracelet/crush"
+    ]
+  },
+  "depHashes": {}
 }

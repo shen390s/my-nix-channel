@@ -1,5 +1,5 @@
 {
-  "version": "1.2.18",
+  "version": "1.2.20",
   "description": "Reliable, high-performance, thread safe, flexible, clear-model, pure C logging library",
   "homepage": "https://hardysimpson.github.io/zlog/",
   "license": "asl20",
@@ -8,11 +8,15 @@
       "owner": "HardySimpson",
       "repo": "zlog",
       "tag": "{version}",
-      "hash": "sha256-79yyOGKgqUR1KI2+ngZd7jfVcz4Dw1IxaYfBJyjsxYc="
+      "hash": "sha256-EMRQwOd/W74CLygKRK/cXg9+XXHHIp3JFukWhml8jv8="
     }
   },
   "update": {
-    "src": ["github-tags", "HardySimpson/zlog"],
+    "src": [
+      "github-tags",
+      "HardySimpson/zlog"
+    ],
     "attr": "zlog_with_pkgconf"
-  }
+  },
+  "depHashes": {}
 }

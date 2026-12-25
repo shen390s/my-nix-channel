@@ -1,15 +1,19 @@
 {
-  "version": "0.13.0",
+  "version": "0.16.2",
   "description": "Run and supervise teams of coding agents from planning to merge (AO desktop workspace)",
   "homepage": "https://github.com/Untrivial-ai/agent-orchestrator",
   "license": "asl20",
   "sources": {
     "src": {
       "url": "https://github.com/Untrivial-ai/agent-orchestrator/releases/download/v{version}/agent-orchestrator-linux-x64.AppImage",
-      "hash": "sha256-MSyFKMFU0Y9aVHAd6mTK+YTerk1DEuttfhHguNXvpxI="
+      "hash": "sha256-ndVhidIPwWMy1SUy0wJeRjdbOb3Xwqm+Cb/4oGcSfH4="
     }
   },
   "update": {
-    "src": ["github", "OrchestratorInc/agent-orchestrator"]
-  }
+    "src": [
+      "github",
+      "OrchestratorInc/agent-orchestrator"
+    ]
+  },
+  "depHashes": {}
 }
