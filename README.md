@@ -149,6 +149,68 @@ tools/pkg-mirror --write-rules --url http://127.0.0.1:8080   # add one rule per 
 git add mirrors.json
 ```
 
+### Upgrade server
+
+`tools/pkg-upgrade` (module `services.pkg-upgrade`, `nixos/pkg-upgrade.nix`) finds newer upstream
+versions, builds them on a builder host and publishes what worked, so `pkg-update` can read the
+result instead of probing upstream. **It never commits or pushes to the repository.** It is a dry
+run for now: builds are checked but not pushed to a binary cache (`"dry_run": true` in the report).
+
+```bash
+pkg-upgrade --run --git https://github.com/shen390s/my-nix-channel.git      # one cycle (or: ... retex llmfit)
+pkg-upgrade --daemon --git <url> --interval 12h                             # the same on a loop
+pkg-upgrade --status                                                        # the published report
+```
+
+A cycle (1) refreshes a scratch clone of the repository, (2) looks up the newest version of every
+tracked package, (3) for each outdated package whose `meta.json` has `"auto": true` in its `update`
+object (or that is named on the command line, or all of them with `--all`) bumps it in the scratch
+clone, runs `nix build` and the smoke test, and (4) writes `upgrades.json` and, per built package,
+`candidates/<pkg>/<version>/{patch.diff,meta.json,build.log}`. A package built or failed for the
+same upstream version is not rebuilt (failures retry after `--retry-failed-after`, default 24h), and
+an upstream lookup failure keeps an earlier built candidate. Packages that need manual steps
+(`kiro-crew`, `open-knowledge`, `deepseek-tui`, `hermes-agent`, ...) stay un-marked and show as `manual`.
+
+`pkg-update` uses the report. Put the server URL into `mirrors.json` (`"upgradeServer":
+"http://172.16.1.27/_upgrades"`) or pass `--server`:
+
+```bash
+tools/pkg-update --check                  # versions and the server's verdict per package; no GitHub API calls
+tools/pkg-update --check --upstream       # ignore the server and ask upstream
+tools/pkg-update --apply llmfit           # apply the server's built candidate: git apply --index, hashes re-checked
+git diff --cached && git commit           # reviewing and committing stays with you
+```
+
+`--apply` refuses when your files differ from the repository revision the server built from, re-hashes
+every source before keeping the patch (`--no-verify` skips that), and `--build` builds it locally. With
+the server unreachable (off the LAN) `--check` says so and asks upstream directly.
+
+The report lives in `<mirror dir>/_upgrades/`, which the mirror's nginx serves and `pkg-mirror --prune`
+never touches (like `.pkg-mirror/`, it is a reserved directory). The packages that build unattended
+are the ones with `"auto": true` in their `update` entry; remove the flag to take one back to manual.
+
+**Offloading the builds.** The cycle itself (lookups, bumping, prefetching, publishing) is light; only
+`nix build` needs a real machine. An unprivileged container can run the cycle if every build is handed
+to a remote builder: set `nix.settings.max-jobs = 0`, `nix.distributedBuilds = true` and a
+`nix.buildMachines` entry for the builder. The container then only evaluates, and the built outputs are
+copied back into its store for the smoke test (give it a weekly `nix.gc`, and `security.nesting` if the
+smoke tests of bwrap-wrapped AppImages must run). In `site_configs` this is the `pkg-upgrade` LXC on
+incus1 (`images/pkg-upgrade-lxc`), building on ollama through a restricted `pkg-builder` SSH key.
+
+To run it directly on a NixOS builder instead:
+
+```nix
+{
+  imports = [ inputs.my-nix.nixosModules.pkg-upgrade ];
+  services.pkg-upgrade = {
+    enable = true;
+    repository.url = "https://github.com/shen390s/my-nix-channel.git";
+    publishDir = "/data/bigstore/pkg-mirror/_upgrades";   # the mirror serves it at /_upgrades/
+    manageDirectories = false;                            # the NFS directory already exists
+  };
+}
+```
+
 ### Running the mirror as a service
 
 The flake exports `nixosModules.pkg-mirror` (`nixos/pkg-mirror.nix`) and the package

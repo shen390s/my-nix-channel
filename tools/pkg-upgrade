@@ -1,0 +1,433 @@
+#!/usr/bin/env python3
+"""pkg-upgrade: the upgrade server. Finds newer upstream versions of the channel's packages, builds
+them, and publishes what worked, so that `pkg-update` can read the result instead of probing upstream.
+
+  pkg-upgrade --run   [PKG ...]   one cycle: build the outdated packages marked auto, or only the named ones
+  pkg-upgrade --daemon            --run every --interval (default 12h) until SIGTERM
+  pkg-upgrade --status            print the published report
+
+One cycle:
+  1. refresh a scratch clone of the repository (--git URL, --branch); the checkout you work in is
+     never touched, and nothing is ever committed or pushed to the repository: applying an upgrade
+     and committing it stays a CLI step (`pkg-update --apply PKG`, then `git commit`)
+  2. look up the newest upstream version of every tracked package
+  3. for each outdated package marked `"auto": true` in the `update` object of its meta.json (or named
+     on the command line, or all with --all): bump version and hashes in the scratch clone (the
+     `pkg-update --update` logic), `nix build` it, run the binary's smoke test
+  4. publish <publish-dir>/upgrades.json (+ candidates/<pkg>/<version>/{patch.diff,build.log,meta.json})
+
+DRY RUN: this version only builds and reports. Nothing is pushed to a binary cache yet
+(`"dry_run": true` in upgrades.json); the hook for `attic push` goes after a successful build.
+
+upgrades.json (what pkg-update reads), per package:
+  status   up-to-date | built | failed | building | manual | pinned | lookup-failed
+  current  version in the repository          latest   newest upstream version
+  candidate  {version, patch, log, store_path, smoke, built_at}   (status built)
+  reason   why a package is manual / failed
+`built` means: the bumped package built and its smoke test passed. A package that was built or
+failed for the same upstream version is not rebuilt (failures are retried after --retry-failed-after).
+
+Where: state in --state-dir ($PKG_UPGRADE_STATE, default ~/.local/state/pkg-upgrade), report in
+--publish-dir (default <state>/publish; the NixOS module puts it in the mirror's directory so the
+mirror serves it at /_upgrades/upgrades.json). Needs nix, git and curl; builds run through the local
+Nix daemon (--nix-args adds options, e.g. "--builders ''" to build locally only).
+"""
+import argparse
+import concurrent.futures as cf
+import contextlib
+import fcntl
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+import types
+
+sys.dont_write_bytecode = True
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_STATE = os.environ.get("PKG_UPGRADE_STATE") or os.path.expanduser("~/.local/state/pkg-upgrade")
+LOG_TAIL_BYTES = 200_000
+_loads = 0
+
+
+def log(msg=""):
+    print(msg, flush=True)
+
+
+def write_json_atomic(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=2, sort_keys=True)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def read_json(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def parse_duration(s):
+    import re
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([smhdw]?)\s*", str(s))
+    if not m:
+        raise ValueError(f"bad duration {s!r} (use e.g. 12h, 30m, 1d)")
+    return float(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}[m.group(2)]
+
+
+def git(work, *args, check=True):
+    p = subprocess.run(["git", "-C", work, *args], capture_output=True, text=True,
+                       env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+    if check and p.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args[:2])}: {p.stderr.strip()[-300:]}")
+    return p
+
+
+def refresh_work(state_dir, url, branch):
+    """Clone/fetch the repository into <state>/work. Returns (path, revision, error|None)."""
+    work = os.path.join(state_dir, "work")
+    err = None
+    if os.path.isdir(os.path.join(work, ".git")):
+        p = git(work, "fetch", "--depth", "1", "origin", branch, check=False)
+        if p.returncode == 0:
+            git(work, "reset", "-q", "--hard", "FETCH_HEAD")
+            git(work, "clean", "-fdq")
+        else:
+            err = p.stderr.strip()[-300:]
+    else:
+        if os.path.exists(work):
+            shutil.rmtree(work)
+        p = subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", branch, url, work],
+                           capture_output=True, text=True, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+        if p.returncode != 0:
+            err = p.stderr.strip()[-300:]
+    rev = git(work, "rev-parse", "--short", "HEAD", check=False).stdout.strip() if os.path.isdir(work) else None
+    return work, rev, err
+
+
+def load_updater(work):
+    """pkg-update bound to the scratch clone (its ROOT is read from PKG_REPO at import time)."""
+    global _loads
+    _loads += 1
+    os.environ["PKG_REPO"] = work
+    path = os.path.join(HERE, "pkg-update")
+    loader = importlib.machinery.SourceFileLoader(f"pkgupdate_{_loads}", path)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+class Timeout(Exception):
+    pass
+
+
+def _alarm(_sig, _frm):
+    raise Timeout()
+
+
+def reset_work(work):
+    git(work, "reset", "-q", "--hard", "HEAD")
+    git(work, "clean", "-fdq", "--", "pkgs")
+
+
+def candidate_dir(publish, name, version):
+    return os.path.join(publish, "candidates", name, version)
+
+
+def failure_reason(text):
+    """The most telling single line of a failed update/build log."""
+    lines = [ln.strip().lstrip("> ").strip() for ln in text.splitlines() if ln.strip()]
+    for pat in ("hash mismatch", "smoke test", "timed out", "specified:", "failed with exit code"):
+        for ln in lines:
+            if pat in ln.lower():
+                return ln[:240]
+    for ln in lines:
+        if ln.startswith("error:") and "Cannot build" not in ln:
+            return ln[:240]
+    for ln in lines:
+        if ln.startswith("FAILED:"):
+            return ln[:240]
+    return "update or build failed"
+
+
+def build_candidate(upd, name, cfg, current, latest, a, work, publish):
+    """Bump `name` to `latest` in the scratch clone, build it and smoke-test it.
+
+    Returns the package record fields: status, reason, candidate, finished."""
+    cdir = candidate_dir(publish, name, latest)
+    shutil.rmtree(cdir, ignore_errors=True)
+    os.makedirs(cdir)
+    ns = types.SimpleNamespace(trial=False, update=True, no_build=False, keep_failed=False,
+                               nix_args=a.nix_args, version=None, json=False)
+    out = io.StringIO()
+    started = time.time()
+    status, reason, smoke, store_path = "failed", None, None, None
+    old = signal.signal(signal.SIGALRM, _alarm)
+    signal.alarm(int(a.timeout))
+    try:
+        with contextlib.redirect_stdout(out):
+            ok = upd.update_one(name, ns, latest)
+        if not ok:
+            reason = failure_reason(out.getvalue())
+        else:
+            attr = cfg.get("attr", name)
+            rc, text, outs = upd.nix_build(attr, upd.shlex_split(a.nix_args))
+            if rc != 0 or not outs:
+                reason = "build failed after the update:\n" + text[-1500:]
+            else:
+                store_path = outs[0]
+                try:
+                    with contextlib.redirect_stdout(out):
+                        upd.smoke_test(cfg, name, store_path)
+                    smoke = "ok"
+                    status = "built"
+                except upd.Fail as e:
+                    smoke = f"failed: {e}"
+                    reason = f"smoke test failed: {e}"
+    except Timeout:
+        reason = f"timed out after {a.timeout}s"
+    except Exception as e:  # a bug or odd package must not stop the cycle
+        reason = f"{type(e).__name__}: {e}"
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old)
+
+    text = out.getvalue()
+    if reason:
+        text += "\n" + reason + "\n"
+    with open(os.path.join(cdir, "build.log"), "w") as f:
+        f.write(text[-LOG_TAIL_BYTES:])
+
+    candidate = None
+    if status == "built":
+        pkgdir = os.path.join("pkgs", cfg["dir"])
+        git(work, "add", "-A", pkgdir)
+        patch = git(work, "diff", "--cached", "--binary", "--", pkgdir).stdout
+        with open(os.path.join(cdir, "patch.diff"), "w") as f:
+            f.write(patch)
+        shutil.copy(os.path.join(work, pkgdir, "meta.json"), os.path.join(cdir, "meta.json"))
+        rel = os.path.join("candidates", name, latest)
+        candidate = {"version": latest, "patch": f"{rel}/patch.diff", "meta": f"{rel}/meta.json",
+                     "log": f"{rel}/build.log", "store_path": store_path, "smoke": smoke,
+                     "built_at": time.time(), "build_seconds": round(time.time() - started)}
+    try:
+        reset_work(work)
+    except RuntimeError as e:
+        log(f"warning: could not reset the scratch clone: {e}")
+    rec = {"status": status, "log": f"candidates/{name}/{latest}/build.log"}
+    if reason:
+        rec["reason"] = reason.splitlines()[0][:300]
+    if candidate:
+        rec["candidate"] = candidate
+    return rec
+
+
+def publish_report(publish, report):
+    write_json_atomic(os.path.join(publish, "upgrades.json"), report)
+
+
+def prune_candidates(publish, packages):
+    """Keep only the candidate of the current `built` record of each package."""
+    root = os.path.join(publish, "candidates")
+    if not os.path.isdir(root):
+        return
+    for name in os.listdir(root):
+        rec = packages.get(name, {})
+        keep = {rec.get("candidate", {}).get("version")}
+        parts = rec.get("log", "").split("/")  # candidates/<name>/<version>/build.log (failed builds keep their log)
+        if len(parts) == 4:
+            keep.add(parts[2])
+        for ver in os.listdir(os.path.join(root, name)):
+            if ver not in keep:
+                shutil.rmtree(os.path.join(root, name, ver), ignore_errors=True)
+        if not os.listdir(os.path.join(root, name)):
+            os.rmdir(os.path.join(root, name))
+
+
+def cycle(a):
+    state_dir = os.path.abspath(a.state_dir)
+    publish = os.path.abspath(a.publish_dir or os.path.join(state_dir, "publish"))
+    os.makedirs(state_dir, exist_ok=True)
+    lockf = open(os.path.join(state_dir, "lock"), "w")
+    try:
+        fcntl.flock(lockf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        log("another cycle is running, skipping")
+        return 0
+
+    t0 = time.time()
+    log(f"== cycle started {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(t0))}")
+    work, rev, err = refresh_work(state_dir, a.git, a.branch)
+    if err:
+        log(f"git refresh FAILED ({a.git}): {err}")
+    if not os.path.isdir(os.path.join(work, "pkgs")):
+        log("no repository checkout available")
+        return 1
+    if a.mirrors_json and os.path.exists(a.mirrors_json):  # lets the builder use the LAN mirror
+        shutil.copy(a.mirrors_json, os.path.join(work, "mirrors.json"))
+    upd = load_updater(work)
+    log(f"repo: {a.git} ({a.branch}) at {rev}" + ("  [previous checkout]" if err else ""))
+
+    prev = read_json(os.path.join(publish, "upgrades.json"), {}).get("packages", {})
+    wanted = set(a.packages)
+    names = sorted(upd.SOURCES)
+    with cf.ThreadPoolExecutor(8) as ex:
+        found = {r["name"]: r for r in ex.map(upd.check_one, names)}
+
+    report = {"generated": t0, "revision": rev, "repo": a.git, "branch": a.branch, "dry_run": True,
+              "builder": socket.gethostname(), "packages": {}}
+    pk = report["packages"]
+    todo = []
+    for name in names:
+        cfg, r, old = upd.SOURCES[name], found[name], prev.get(name, {})
+        if r["status"] == "error":
+            # an upstream lookup failure must not erase a candidate that was built earlier
+            rec = dict(old)  # the versions are then stale, but still better than nothing
+            if rec.get("status") != "built":
+                rec["status"] = "lookup-failed"
+            rec.update(lookup_error=r["msg"][:200])
+            pk[name] = rec
+            continue
+        rec = {"current": r["current"], "latest": r["latest"], "checked": t0, "auto": bool(cfg.get("auto"))}
+        if r["status"] != "outdated":
+            rec["status"] = "up-to-date"
+        elif cfg["src"][0] == "github-commit":
+            rec.update(status="pinned", reason="pinned to a commit: update by hand")
+        elif wanted and name not in wanted:
+            # a named run builds only the named packages; the others keep whatever was published before
+            if old.get("latest") == r["latest"]:
+                rec.update({k: old[k] for k in ("status", "reason", "candidate", "log", "finished") if k in old})
+            if "status" not in rec:
+                if cfg.get("auto") or a.all:
+                    rec["status"] = "pending"
+                else:
+                    rec.update(status="manual", reason=cfg.get("note") or "not marked auto")
+        elif not wanted and not (cfg.get("auto") or a.all):
+            rec.update(status="manual", reason=cfg.get("note") or "not marked auto")
+        elif cfg.get("attr", name) not in upd.flake_attrs():
+            rec.update(status="manual", reason="not exported by the flake: cannot be built here")
+        else:
+            # reuse an earlier result for the same upstream version
+            same = old.get("latest") == r["latest"] and old.get("current") == r["current"]
+            cand_ok = old.get("status") == "built" and os.path.exists(
+                os.path.join(publish, old.get("candidate", {}).get("patch", "-")))
+            retry_wait = parse_duration(a.retry_failed_after)
+            if same and cand_ok:
+                rec.update({k: old[k] for k in ("status", "candidate", "log") if k in old})
+            elif same and old.get("status") == "failed" and t0 - old.get("finished", 0) < retry_wait:
+                rec.update({k: old[k] for k in ("status", "reason", "log", "finished") if k in old})
+            else:
+                rec["status"] = "pending"
+                todo.append(name)
+        pk[name] = rec
+
+    if a.max and len(todo) > a.max:
+        log(f"{len(todo)} to build, limited to {a.max} this cycle")
+        todo = todo[: a.max]
+    publish_report(publish, report)
+    log(f"{sum(r['status'] == 'up-to-date' for r in pk.values())} up to date, {len(todo)} to build, "
+        f"{sum(r['status'] == 'manual' for r in pk.values())} manual")
+
+    for name in todo:
+        rec = pk[name]
+        log(f"\n-- {name}: {rec['current']} -> {rec['latest']}")
+        rec["status"] = "building"
+        publish_report(publish, report)
+        res = build_candidate(upd, name, upd.SOURCES[name], rec["current"], rec["latest"], a, work, publish)
+        rec.update(res)
+        rec["finished"] = time.time()
+        if res["status"] == "built":
+            log(f"   built, smoke test {res['candidate']['smoke']} ({res['candidate']['build_seconds']}s)")
+        else:
+            log(f"   FAILED: {res.get('reason')}")
+        publish_report(publish, report)
+
+    prune_candidates(publish, pk)
+    report["finished"] = time.time()
+    publish_report(publish, report)
+    counts = {}
+    for r in pk.values():
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+    log(f"\n== cycle finished in {time.time() - t0:.0f}s: " + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())))
+    return 0
+
+
+def daemon(a):
+    stop = []
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: stop.append(1))
+    interval = parse_duration(a.interval)
+    if interval < 60:
+        log("--interval must be at least 60s")
+        return 2
+    log(f"daemon: running every {a.interval}")
+    while not stop:
+        try:
+            cycle(a)
+        except Exception as e:  # one bad cycle must not kill the service
+            log(f"cycle crashed: {e!r}")
+        waited = 0
+        while waited < interval and not stop:
+            time.sleep(1)
+            waited += 1
+    return 0
+
+
+def status(a):
+    publish = os.path.abspath(a.publish_dir or os.path.join(os.path.abspath(a.state_dir), "publish"))
+    rep = read_json(os.path.join(publish, "upgrades.json"), None)
+    if not rep:
+        print(f"no report in {publish}")
+        return 1
+    age = (time.time() - rep["generated"]) / 3600
+    print(f"report from {rep.get('builder')} at repo revision {rep.get('revision')}, {age:.1f}h old"
+          f"{'  (dry run: nothing pushed)' if rep.get('dry_run') else ''}")
+    w = max(len(n) for n in rep["packages"])
+    for n, r in sorted(rep["packages"].items()):
+        ver = f"{r.get('current', '?')} -> {r.get('latest', '?')}" if r["status"] != "up-to-date" else r.get("current", "")
+        print(f"{n:<{w}}  {r['status']:<13} {ver}  {r.get('reason', '')[:70]}")
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    g = ap.add_mutually_exclusive_group(required=True)
+    for opt in ("run", "daemon", "status"):
+        g.add_argument("--" + opt, action="store_true")
+    ap.add_argument("packages", nargs="*", metavar="PKG")
+    ap.add_argument("--git", metavar="URL", help="repository to follow (required for --run/--daemon)")
+    ap.add_argument("--branch", default="master")
+    ap.add_argument("--state-dir", default=DEFAULT_STATE)
+    ap.add_argument("--publish-dir", help="where upgrades.json and candidates/ are written (default <state>/publish)")
+    ap.add_argument("--all", action="store_true", help="also build packages that are not marked auto")
+    ap.add_argument("--nix-args", default="", help='extra nix build arguments, e.g. "--builders \'\'"')
+    ap.add_argument("--mirrors-json", help="copy this mirrors.json into the scratch clone (use the LAN mirror)")
+    ap.add_argument("--timeout", type=int, default=10800, help="seconds allowed per package (default 3h)")
+    ap.add_argument("--max", type=int, default=0, metavar="N", help="build at most N packages per cycle")
+    ap.add_argument("--retry-failed-after", default="24h", metavar="DURATION")
+    ap.add_argument("--interval", default="12h", metavar="DURATION", help="--daemon: time between cycles")
+    a = ap.parse_args()
+    if (a.run or a.daemon) and not a.git:
+        print("--git URL is required", file=sys.stderr)
+        return 2
+    if a.run:
+        return cycle(a)
+    if a.daemon:
+        return daemon(a)
+    return status(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

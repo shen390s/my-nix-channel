@@ -11,6 +11,7 @@
     }
   },
   "update": {
+    "auto": true,
     "src": [
       "github",
       "tlaplus/tlaplus"

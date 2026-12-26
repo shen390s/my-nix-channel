@@ -67,6 +67,8 @@ DEFAULT_DIR = os.environ.get("PKG_MIRROR_DIR", "/data/bigstore/pkg-mirror")
 SYSTEM_KEY = re.compile(r"^(x86_64|aarch64|i686)-(linux|darwin)$")
 HOST_SYSTEM = "x86_64-linux"
 STATE_NAME = ".pkg-mirror"
+# top-level directories that belong to other tools (pkg-upgrade publishes its report in _upgrades/)
+RESERVED = {STATE_NAME, "_upgrades"}
 NIX = ["nix", "--extra-experimental-features", "nix-command"]
 
 REPO = os.environ.get("PKG_REPO") or SCRIPT_ROOT  # set from --repo / --git in main()
@@ -143,6 +145,7 @@ def read_json(path, default):
 # --------------------------------------------------------------------------
 def load_updater():
     """pkg-update owns source_url(); it must look at the same repo we do."""
+    sys.dont_write_bytecode = True
     os.environ["PKG_REPO"] = REPO
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pkg-update")
     loader = importlib.machinery.SourceFileLoader("pkgupdate", path)
@@ -358,7 +361,7 @@ def walk_files(root):
     """Regular files in the mirror (never symlinks, never the .pkg-mirror state dir)."""
     for dp, dns, fns in os.walk(root):
         if dp == root:
-            dns[:] = [d for d in dns if d != STATE_NAME]
+            dns[:] = [d for d in dns if d not in RESERVED]
         for fn in fns:
             fp = os.path.abspath(os.path.join(dp, fn))
             if os.path.islink(fp) or not os.path.isfile(fp):
@@ -430,7 +433,7 @@ def cmd_prune(root, referenced, yes, keep=0, grace_days=0, ttl=0, state_dir=None
             new_first_seen.pop(os.path.relpath(fp, root), None)
     if yes:  # drop empty directories, never the root or the state dir
         for dp, dns, _ in sorted(os.walk(root), reverse=True):
-            if dp != root and STATE_NAME not in dp.split(os.sep) and not os.listdir(dp):
+            if dp != root and not RESERVED & set(os.path.relpath(dp, root).split(os.sep)[:1]) and not os.listdir(dp):
                 os.rmdir(dp)
         state["outdated_since"] = new_first_seen
         write_json_atomic(state_path, state)
@@ -470,8 +473,7 @@ def cmd_rehash(root, items):
                 meta = json.load(open(it["meta"]))
                 meta["sources"][it["key"]]["hash"] = got
                 with open(it["meta"], "w") as f:
-                    json.dump(meta, f, indent=2, ensure_ascii=False)
-                    f.write("\n")
+                    f.write(load_updater().dump_meta(meta))
                 subprocess.run(["git", "add", it["meta"]], cwd=os.path.dirname(it["meta"]), capture_output=True)
                 log(f"  {it['hash']}\n  -> {got}  (meta.json updated)")
                 changed += 1

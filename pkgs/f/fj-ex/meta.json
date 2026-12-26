@@ -15,6 +15,7 @@
     "cargoHash": "sha256-ocJc9zExMJnXBt2ixQoLy6W0h2KsHvZG50B0vzbx+kE="
   },
   "update": {
+    "auto": true,
     "src": ["github", "JKamsker/forgejo-cli-ex"]
   }
 }

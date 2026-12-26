@@ -10,6 +10,7 @@
     }
   },
   "update": {
+    "auto": true,
     "src": ["github", "skadge/texcraft"]
   }
 }

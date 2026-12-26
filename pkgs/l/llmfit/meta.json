@@ -15,6 +15,7 @@
     "cargoHash": "sha256-a3K78oCiPApVwLpybqN9nq5s2o7ywMAGWP6XtGChk5M="
   },
   "update": {
+    "auto": true,
     "src": ["github", "AlexsJones/llmfit"]
   }
 }

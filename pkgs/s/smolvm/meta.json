@@ -18,6 +18,7 @@
     }
   },
   "update": {
+    "auto": true,
     "src": ["github", "smol-machines/smolvm"],
     "urls": [
       "https://github.com/smol-machines/smolvm/releases/download/v{v}/smolvm-{v}-linux-x86_64.tar.gz",

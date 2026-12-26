@@ -18,13 +18,14 @@ stdenvNoCC.mkDerivation {
   pname = "pkg-mirror";
   inherit (info) version;
 
-  # The tool, pkg-update (it owns the source URL logic) and a snapshot of every
+  # The tools (pkg-mirror, pkg-upgrade, pkg-update: the first two import the third) and a snapshot of every
   # meta.json. The snapshot is the package list used when neither --repo nor --git is
   # given; the NixOS module normally points --git at the repository instead.
   src = lib.fileset.toSource {
     inherit root;
     fileset = lib.fileset.unions [
       (root + "/tools/pkg-mirror")
+      (root + "/tools/pkg-upgrade")
       (root + "/tools/pkg-update")
       (lib.fileset.fileFilter (file: file.name == "meta.json") (root + "/pkgs"))
     ];
@@ -42,13 +43,15 @@ stdenvNoCC.mkDerivation {
     share=$out/share/pkg-mirror
     mkdir -p $share $out/bin
     cp -r tools pkgs $share/
-    chmod +x $share/tools/pkg-mirror $share/tools/pkg-update
+    chmod +x $share/tools/pkg-mirror $share/tools/pkg-upgrade $share/tools/pkg-update
     patchShebangs $share/tools
 
-    makeWrapper $share/tools/pkg-mirror $out/bin/pkg-mirror \
-      --prefix PATH : ${lib.makeBinPath [ python3 curl git nix coreutils ]} \
-      --set-default SSL_CERT_FILE ${cacert}/etc/ssl/certs/ca-bundle.crt \
-      --set-default GIT_SSL_CAINFO ${cacert}/etc/ssl/certs/ca-bundle.crt
+    for tool in pkg-mirror pkg-upgrade pkg-update; do
+      makeWrapper $share/tools/$tool $out/bin/$tool \
+        --prefix PATH : ${lib.makeBinPath [ python3 curl git nix coreutils ]} \
+        --set-default SSL_CERT_FILE ${cacert}/etc/ssl/certs/ca-bundle.crt \
+        --set-default GIT_SSL_CAINFO ${cacert}/etc/ssl/certs/ca-bundle.crt
+    done
 
     runHook postInstall
   '';
@@ -56,6 +59,8 @@ stdenvNoCC.mkDerivation {
   doInstallCheck = true;
   installCheckPhase = ''
     $out/bin/pkg-mirror --help > /dev/null
+    $out/bin/pkg-upgrade --help > /dev/null
+    test -n "$($out/bin/pkg-update --list)"
   '';
 
   meta = {

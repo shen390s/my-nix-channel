@@ -55,6 +55,11 @@
             imports = [ ./nixos/pkg-mirror.nix ];
             services.pkg-mirror.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.pkg-mirror;
           };
+          # the upgrade server (builds newer versions, publishes upgrades.json), see nixos/pkg-upgrade.nix
+          pkg-upgrade = { lib, pkgs, ... }: {
+            imports = [ ./nixos/pkg-upgrade.nix ];
+            services.pkg-upgrade.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.pkg-mirror;
+          };
           default = pkg-mirror;
         };
       };

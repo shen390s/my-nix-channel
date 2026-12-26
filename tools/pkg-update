@@ -5,7 +5,16 @@
   tools/pkg-update --update [PKG ...]     bump version + hashes, then `nix build`
   tools/pkg-update --trial  [PKG ...]     try an upgrade (changes, build, smoke test), then
                                           restore the files: decide before running --update
+  tools/pkg-update --apply  PKG ...       take a candidate the upgrade server already built (see below)
   tools/pkg-update --list                 list the packages the tool knows
+
+Upgrade server: tools/pkg-upgrade builds newer versions and publishes upgrades.json. With a server
+(--server URL, or "upgradeServer" in mirrors.json, e.g. http://172.16.1.27/_upgrades), --check reads
+that report instead of asking upstream for every package: the latest version AND whether the server
+built the upgrade (a package unknown to the server, or an unreachable server, falls back to a direct
+upstream lookup; --upstream forces direct lookups). --apply PKG applies the server's patch to your
+files (meta.json and lock files), checks the source hashes, and stages it with git; it never commits:
+review `git diff --cached` and commit yourself. Add --build to build it locally afterwards.
 
 Without PKG, --check looks at every known package and --update upgrades every
 outdated one. Only the Python standard library is needed; `nix` must be on PATH.
@@ -30,6 +39,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.request
 
@@ -50,6 +60,7 @@ ROOT = os.environ.get("PKG_REPO") or os.path.dirname(os.path.dirname(os.path.abs
 #   urls         explicit URL templates ({v}) for the fetch hashes, in file order
 #   lock         "npm": regenerate package.json/package-lock.json from the registry tarball
 #   note         printed after a successful update
+#   auto         true: tools/pkg-upgrade builds new versions of this package unattended
 # A package directory without update.json is not tracked (see --list).
 
 
@@ -59,7 +70,9 @@ def load_sources():
     for letter in sorted(os.listdir(base)):
         for name in sorted(os.listdir(os.path.join(base, letter))):
             d = os.path.join(base, letter, name)
-            if not os.path.exists(os.path.join(d, "package.nix")):
+            # a package directory has a package.nix (a source checkout) or at least its meta.json
+            # (the snapshot shipped inside the pkg-mirror package)
+            if not any(os.path.exists(os.path.join(d, f)) for f in ("package.nix", "meta.json")):
                 continue
             meta = os.path.join(d, "meta.json")
             legacy = os.path.join(d, "update.json")
@@ -369,6 +382,35 @@ def nix_build(attr, extra):
     return p.returncode, p.stdout + p.stderr, p.stdout.strip().splitlines()[-1:]
 
 
+def dump_meta(meta):
+    """meta.json text: 2-space indent like json.dump, but short lists of scalars stay on one line, so
+    an update does not reformat `"src": ["github", "owner/repo"]` into five lines."""
+    scalar = r'(?:"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?|true|false|null)'
+    text = json.dumps(meta, indent=2, ensure_ascii=False)
+
+    def collapse(m):
+        one = "[" + ", ".join(re.findall(scalar, m.group(1))) + "]"
+        return one if len(one) <= 72 else m.group(0)
+
+    return re.sub(r"\[\s*(" + scalar + r"(?:\s*,\s*" + scalar + r")*)\s*\]", collapse, text) + "\n"
+
+
+def fail_excerpt(out, tail=1500):
+    """The decisive lines of a failed nix build (errors, hash mismatches), then its last `tail` characters.
+
+    The cause is often far above the end of the output: a failed fixed-output derivation is followed
+    by dozens of "Cannot build ... 1 dependency failed" lines."""
+    key = ("error:", "hash mismatch", "specified:", "got:", "failed with exit code", "No such file")
+    seen, picked = set(), []
+    for line in out.splitlines():
+        t = line.strip().lstrip("> ").strip()
+        if t and any(k in t for k in key) and "Cannot build" not in t and t not in seen:
+            seen.add(t)
+            picked.append(t[:240])
+    head = "\n".join(picked[:10])
+    return (head + "\n---\n" if head else "") + out[-tail:]
+
+
 def fake_hash(i):
     return "sha256-" + base64.b64encode(bytes([i + 1]) * 32).decode()
 
@@ -391,24 +433,193 @@ def short(v):
     return v[:10] if re.fullmatch(r"[0-9a-f]{40}", v) else v
 
 
-def cmd_check(names, as_json):
-    with cf.ThreadPoolExecutor(8) as ex:
-        res = list(ex.map(check_one, names))
+SERVER_TIMEOUT = 10  # seconds per request: the server is on the LAN, and this machine often is not
+
+
+def server_url(args):
+    if getattr(args, "server", None):
+        return args.server.rstrip("/")
+    try:
+        url = json.load(open(os.path.join(ROOT, "mirrors.json"))).get("upgradeServer") or ""
+    except (OSError, ValueError):
+        url = ""
+    return url.rstrip("/") or None
+
+
+def server_get(base, path):
+    req = urllib.request.Request(f"{base}/{path}", headers={"User-Agent": "pkg-update"})
+    with urllib.request.urlopen(req, timeout=SERVER_TIMEOUT) as r:
+        return r.read()
+
+
+def server_report(base):
+    """(report dict, None) or (None, reason)."""
+    try:
+        return json.loads(server_get(base, "upgrades.json")), None
+    except Exception as e:
+        return None, str(getattr(e, "reason", e))[:100]
+
+
+def age_text(ts):
+    h = (time.time() - ts) / 3600
+    return f"{h * 60:.0f}m" if h < 1 else (f"{h:.1f}h" if h < 48 else f"{h / 24:.1f}d")
+
+
+def server_row(name, rec, report):
+    """A check_one()-style row built from the server's record, with the server's verdict attached."""
+    cfg = SOURCES[name]
+    local = current_version(cfg, open(pkg_file(cfg)).read())
+    latest = rec.get("latest")
+    row = {"name": name, "current": local, "latest": latest,
+           "status": "outdated" if latest and is_newer(local, latest) else "ok",
+           "server": {"status": rec.get("status"), "reason": rec.get("reason"), "candidate": rec.get("candidate"),
+                      "age": age_text(rec["checked"]) if rec.get("checked") else None,
+                      "builder": report.get("builder")}}
+    return row
+
+
+def server_note(row):
+    sv = row.get("server")
+    if not sv or row["status"] != "outdated":
+        return ""
+    st = sv["status"]
+    cand = sv.get("candidate") or {}
+    if st == "built" and cand.get("version") == row["latest"]:
+        return f"built on {sv['builder']} ({age_text(cand['built_at'])} ago): pkg-update --apply {row['name']}"
+    if st == "failed":
+        return f"server build FAILED: {sv.get('reason') or 'see its log'}"
+    if st in ("building", "pending"):
+        return f"server: {st}"
+    if st in ("manual", "pinned"):
+        return f"server: {st} ({sv.get('reason') or '-'})"
+    return f"server: {st}"
+
+
+def cmd_check(names, as_json, server=None, upstream=False):
+    report, note = None, None
+    if server and not upstream:
+        report, err = server_report(server)
+        if err:
+            note = f"upgrade server {server} unreachable ({err}): asking upstream directly"
+    rows, direct = {}, []
+    for n in names:
+        rec = (report or {}).get("packages", {}).get(n)
+        if rec and rec.get("latest"):
+            rows[n] = server_row(n, rec, report)
+        else:
+            direct.append(n)
+    if direct:
+        with cf.ThreadPoolExecutor(8) as ex:
+            for r in ex.map(check_one, direct):
+                rows[r["name"]] = r
+    res = [rows[n] for n in names]
     if as_json:
         print(json.dumps(res, indent=2))
-    else:
-        w = max(len(n) for n in names)
-        for r in res:
-            if r["status"] == "error":
-                print(f"{r['name']:<{w}}  ERROR     {r['msg']}")
-            else:
-                mark = "UPDATE " if r["status"] == "outdated" else "ok     "
-                print(f"{r['name']:<{w}}  {mark}   {short(r['current'])} -> {short(r['latest'])}"
-                      if r["status"] == "outdated" else
-                      f"{r['name']:<{w}}  {mark}   {short(r['current'])}")
-        n = sum(r["status"] == "outdated" for r in res)
-        print(f"\n{n} of {len(res)} packages can be upgraded.")
+        return res
+    if note:
+        print(note, file=sys.stderr)
+    if report:
+        age = age_text(report["generated"])
+        stale = "  STALE: the server has not reported for a while" if time.time() - report["generated"] > 36 * 3600 else ""
+        print(f"upgrade server {server}: report {age} old, repo revision {report.get('revision')}, "
+              f"builder {report.get('builder')}{'  (dry run)' if report.get('dry_run') else ''}{stale}\n")
+    w = max(len(n) for n in names)
+    for r in res:
+        if r["status"] == "error":
+            print(f"{r['name']:<{w}}  ERROR     {r['msg']}")
+        elif r["status"] == "outdated":
+            line = f"{r['name']:<{w}}  UPDATE     {short(r['current'])} -> {short(r['latest'])}"
+            extra = server_note(r)
+            print(line + (f"   [{extra}]" if extra else ""))
+        else:
+            print(f"{r['name']:<{w}}  ok         {short(r['current'])}")
+    n = sum(r["status"] == "outdated" for r in res)
+    ready = sum(1 for r in res if r["status"] == "outdated" and (r.get("server") or {}).get("status") == "built")
+    print(f"\n{n} of {len(res)} packages can be upgraded" + (f", {ready} already built on the server." if report else "."))
     return res
+
+
+def cmd_apply(names, server, verify, build, nix_args):
+    """Apply the server's built candidates to the local files (staged, never committed)."""
+    if not server:
+        print("no upgrade server: use --server URL or set upgradeServer in mirrors.json", file=sys.stderr)
+        return 2
+    report, err = server_report(server)
+    if err:
+        print(f"upgrade server {server} unreachable: {err}", file=sys.stderr)
+        return 1
+    ok_all = True
+    applied = 0
+    for name in names:
+        cfg = SOURCES[name]
+        rec = report.get("packages", {}).get(name)
+        local = current_version(cfg, open(pkg_file(cfg)).read())
+        if not rec or rec.get("status") != "built" or not rec.get("candidate"):
+            print(f"{name}: the server has no built candidate (status: {(rec or {}).get('status', 'unknown')})")
+            ok_all = False
+            continue
+        cand = rec["candidate"]
+        if not is_newer(local, cand["version"]):
+            print(f"{name}: already at {local}")
+            continue
+        print(f"{name}: {short(local)} -> {short(cand['version'])} (built on {report.get('builder')}, "
+              f"{age_text(cand['built_at'])} ago, smoke test {cand.get('smoke')})")
+        try:
+            patch = server_get(server, cand["patch"])
+        except Exception as e:
+            print(f"  FAILED: cannot fetch the patch: {e}")
+            ok_all = False
+            continue
+        tmp = tempfile.NamedTemporaryFile(prefix="pkg-apply.", suffix=".diff", delete=False)
+        tmp.write(patch)
+        tmp.close()
+        try:
+            chk = subprocess.run(["git", "-C", ROOT, "apply", "--check", "--index", tmp.name], capture_output=True, text=True)
+            if chk.returncode != 0:
+                print("  FAILED: the patch does not apply to your files: they differ from repository revision "
+                      f"{report.get('revision')} the server built from (pull first, or use --update).\n  "
+                      + chk.stderr.strip().replace("\n", "\n  ")[-300:])
+                ok_all = False
+                continue
+            subprocess.run(["git", "-C", ROOT, "apply", "--index", tmp.name], check=True, capture_output=True)
+            if verify:
+                bad = verify_sources(cfg)
+                if bad:
+                    subprocess.run(["git", "-C", ROOT, "apply", "-R", "--index", tmp.name], capture_output=True)
+                    print(f"  FAILED: {bad}\n  the patch was reverted")
+                    ok_all = False
+                    continue
+            print("  applied and staged (not committed)")
+            applied += 1
+            if build:
+                attr = cfg.get("attr", name)
+                rc, out, _ = nix_build(attr, shlex_split(nix_args))
+                print(f"  nix build .#{attr}: " + ("ok" if rc == 0 else "FAILED\n" + out[-800:]))
+                ok_all = ok_all and rc == 0
+        finally:
+            os.unlink(tmp.name)
+    if applied:
+        print("\nReview with `git diff --cached`, then commit it yourself.")
+    return 0 if ok_all else 1
+
+
+def verify_sources(cfg):
+    """Re-hash every non-fixed source of the (now applied) meta.json; return a problem text or None."""
+    meta = json.load(open(pkg_file(cfg)))
+    n = 0
+    for key, src in meta.get("sources", {}).items():
+        if src.get("fixed") or not src.get("hash"):
+            continue
+        url, unpack = source_url(src, meta["version"])
+        try:
+            got = prefetch(url, unpack, src["hash"].split("-")[0])
+        except Fail as e:
+            return f"cannot verify source {key}: {str(e).splitlines()[0]}"
+        if got != src["hash"]:
+            return f"source {key} hashes to {got}, the candidate says {src['hash']}"
+        n += 1
+    print(f"  verified {n} source hash(es)")
+    return None
 
 
 def npm_lock(cfg, version, pkgdir):
@@ -458,8 +669,7 @@ def update_json(name, cfg, args, version=None):
 
     def save():
         with open(path, "w") as f:
-            json.dump(meta, f, indent=2, ensure_ascii=False)
-            f.write("\n")
+            f.write(dump_meta(meta))
 
     try:
         meta["version"] = new
@@ -475,7 +685,6 @@ def update_json(name, cfg, args, version=None):
             save()
             npm_lock(cfg, new, pkgdir)
         deps = {k: v for k, v in meta.get("depHashes", {}).items() if v is not None}
-        meta["depHashes"] = {**meta.get("depHashes", {}), **deps}
         fakes = {}
         for i, k in enumerate(deps):
             fakes[fake_hash(i)] = k
@@ -495,7 +704,7 @@ def update_json(name, cfg, args, version=None):
                     break
                 m = re.search(r"specified:\s+(sha256-\S+)\s+got:\s+(sha256-\S+)", out)
                 if not m or m.group(1) not in fakes:
-                    raise Fail("build failed:\n" + out[-1500:])
+                    raise Fail("build failed:\n" + fail_excerpt(out, 1500))
                 print(f"  {fakes[m.group(1)]} = {m.group(2)}")
                 meta["depHashes"][fakes[m.group(1)]] = m.group(2)
                 save()
@@ -509,7 +718,7 @@ def update_json(name, cfg, args, version=None):
             print(f"  nix build .#{attr}")
             rc, out, outs = nix_build(attr, extra)
             if rc != 0:
-                raise Fail("build failed:\n" + out[-2000:])
+                raise Fail("build failed:\n" + fail_excerpt(out, 2000))
             if args.trial and outs:
                 smoke_test(cfg, name, outs[0])
         print(f"  OK: {name} {short(new)}")
@@ -609,7 +818,7 @@ def update_one(name, args, version=None):
                     break
                 m = re.search(r"specified:\s+(sha256-\S+)\s+got:\s+(sha256-\S+)", out)
                 if not m or m.group(1) not in fakes:
-                    raise Fail("build failed:\n" + out[-1500:])
+                    raise Fail("build failed:\n" + fail_excerpt(out, 1500))
                 print(f"  {fakes[m.group(1)]} = {m.group(2)}")
                 text = open(path).read().replace(m.group(1), m.group(2), 1)
                 open(path, "w").write(text)
@@ -627,7 +836,7 @@ def update_one(name, args, version=None):
             print(f"  nix build .#{attr}")
             rc, out, outs = nix_build(attr, extra)
             if rc != 0:
-                raise Fail("build failed:\n" + out[-2000:])
+                raise Fail("build failed:\n" + fail_excerpt(out, 2000))
             if args.trial and outs:
                 smoke_test(cfg, name, outs[0])
         print(f"  OK: {name} {short(new)}")
@@ -712,12 +921,17 @@ def main():
     g.add_argument("--check", action="store_true", help="show packages with a newer upstream version")
     g.add_argument("--update", action="store_true", help="upgrade packages (version, hashes, nix build)")
     g.add_argument("--trial", action="store_true", help="try an upgrade, report, restore files")
+    g.add_argument("--apply", action="store_true", help="apply the upgrade server's built candidate (staged, never committed)")
     g.add_argument("--list", action="store_true", help="list known packages")
     ap.add_argument("packages", nargs="*", metavar="PKG")
     ap.add_argument("--json", action="store_true", help="--check: JSON output")
     ap.add_argument("--version", help="--update: use this version instead of the latest (one package)")
     ap.add_argument("--no-build", action="store_true", help="--update: skip the verification nix build")
     ap.add_argument("--keep-failed", action="store_true", help="--update: keep edited files when a step fails")
+    ap.add_argument("--server", metavar="URL", help="upgrade server (default: upgradeServer in mirrors.json)")
+    ap.add_argument("--upstream", action="store_true", help="--check: ignore the server, ask upstream directly")
+    ap.add_argument("--no-verify", action="store_true", help="--apply: do not re-hash the sources")
+    ap.add_argument("--build", action="store_true", help="--apply: nix build the package afterwards")
     ap.add_argument("--nix-args", default="", help='extra args for nix build, e.g. "--builders \'\'"')
     args = ap.parse_args()
 
@@ -733,8 +947,14 @@ def main():
         return 2
     names = args.packages or list(SOURCES)
 
+    if args.apply:
+        if not args.packages:
+            print("--apply needs explicit package names", file=sys.stderr)
+            return 2
+        return cmd_apply(names, server_url(args), not args.no_verify, args.build, args.nix_args)
+
     if args.check:
-        res = cmd_check(names, args.json)
+        res = cmd_check(names, args.json, server_url(args), args.upstream)
         return 1 if any(r["status"] == "error" for r in res) else 0
 
     args.update = args.update or args.trial
