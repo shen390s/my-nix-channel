@@ -1,5 +1,5 @@
 {
-  "version": "0.16.1",
+  "version": "0.17.0",
   "description": "Kiro Crew - persistent AI development workspace that self-improves across sessions",
   "homepage": "https://github.com/kirodotdev/KiroCrew",
   "license": "asl20",
@@ -8,7 +8,7 @@
       "owner": "kirodotdev",
       "repo": "KiroCrew",
       "rev": "v{version}",
-      "hash": "sha256-Qlf0pECJvP0FuYnWHzHT0V5uCwOoaXkbo1cEG49PRdA="
+      "hash": "sha256-6oQ/PciM+DKOATvenDc3BSWDdpl9IIqm9DaJtfeBqEk="
     }
   },
   "update": {
