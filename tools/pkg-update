@@ -453,11 +453,27 @@ def server_get(base, path):
 
 
 def server_report(base):
-    """(report dict, None) or (None, reason)."""
-    try:
-        return json.loads(server_get(base, "upgrades.json")), None
-    except Exception as e:
-        return None, str(getattr(e, "reason", e))[:100]
+    """(report, None, base used) or (None, reason, base).
+
+    The report lives under /_upgrades on the mirror, so a server given as the mirror root
+    (http://172.16.1.27) is retried with /_upgrades appended when it answers 404. Errors say what
+    happened: an HTTP status is not "unreachable"."""
+    candidates = [base] + ([] if base.endswith("/_upgrades") else [base + "/_upgrades"])
+    err = None
+    for b in candidates:
+        try:
+            return json.loads(server_get(b, "upgrades.json")), None, b
+        except urllib.error.HTTPError as e:
+            err = f"HTTP {e.code} for {b}/upgrades.json"
+            if e.code != 404:
+                break
+        except urllib.error.URLError as e:
+            return None, f"unreachable: {e.reason}"[:100], base
+        except ValueError:
+            return None, f"{b}/upgrades.json is not a report (not JSON)", base
+        except Exception as e:  # timeouts, resets
+            return None, f"unreachable: {e}"[:100], base
+    return None, err, base
 
 
 def age_text(ts):
@@ -498,9 +514,9 @@ def server_note(row):
 def cmd_check(names, as_json, server=None, upstream=False):
     report, note = None, None
     if server and not upstream:
-        report, err = server_report(server)
+        report, err, server = server_report(server)
         if err:
-            note = f"upgrade server {server} unreachable ({err}): asking upstream directly"
+            note = f"upgrade server {server}: {err}; asking upstream directly"
     rows, direct = {}, []
     for n in names:
         rec = (report or {}).get("packages", {}).get(n)
@@ -544,9 +560,9 @@ def cmd_apply(names, server, verify, build, nix_args):
     if not server:
         print("no upgrade server: use --server URL or set upgradeServer in mirrors.json", file=sys.stderr)
         return 2
-    report, err = server_report(server)
+    report, err, server = server_report(server)
     if err:
-        print(f"upgrade server {server} unreachable: {err}", file=sys.stderr)
+        print(f"upgrade server {server}: {err}", file=sys.stderr)
         return 1
     ok_all = True
     applied = 0

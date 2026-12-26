@@ -11,6 +11,7 @@
   },
   "update": {
     "auto": true,
+    "smoke": "solomd-mcp",
     "src": ["github", "zhitongblog/solomd"]
   }
 }
