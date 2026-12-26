@@ -8,6 +8,7 @@
   nix,
   coreutils,
   cacert,
+  attic-client, # pkg-upgrade pushes built outputs to an Attic cache
 }:
 
 let
@@ -48,7 +49,7 @@ stdenvNoCC.mkDerivation {
 
     for tool in pkg-mirror pkg-upgrade pkg-update; do
       makeWrapper $share/tools/$tool $out/bin/$tool \
-        --prefix PATH : ${lib.makeBinPath [ python3 curl git nix coreutils ]} \
+        --prefix PATH : ${lib.makeBinPath [ python3 curl git nix coreutils attic-client ]} \
         --set-default SSL_CERT_FILE ${cacert}/etc/ssl/certs/ca-bundle.crt \
         --set-default GIT_SSL_CAINFO ${cacert}/etc/ssl/certs/ca-bundle.crt
     done

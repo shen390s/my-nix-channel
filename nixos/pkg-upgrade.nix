@@ -8,8 +8,9 @@
 #     publishDir = "/data/bigstore/pkg-mirror/_upgrades";   # the mirror serves this at /_upgrades/
 #   };
 #
-# DRY RUN: it builds and reports; nothing is pushed to a binary cache and nothing is committed to the
-# repository (applying an upgrade is `pkg-update --apply PKG` followed by your own commit).
+# Nothing is ever committed to the repository (applying an upgrade is `pkg-update --apply PKG` followed
+# by your own commit). Built outputs are pushed to an Attic cache when `attic` is configured below and its
+# token file exists; otherwise the cycle is a dry run that builds and reports.
 #
 # The machine needs a working nix daemon and enough CPU for the builds (run it on a builder host, not
 # in an unprivileged container: the Nix sandbox needs kernel namespaces).
@@ -27,6 +28,9 @@ let
     ++ lib.optionals (cfg.nixArgs != "") [ "--nix-args" cfg.nixArgs ]
     ++ lib.optionals (cfg.mirrorsJson != null) [ "--mirrors-json" (toString cfg.mirrorsJson) ]
     ++ lib.optional cfg.all "--all"
+    ++ lib.optionals (cfg.attic.server != null) (
+      [ "--attic-server" cfg.attic.server "--attic-cache" cfg.attic.cache ]
+      ++ lib.optionals (cfg.attic.tokenFile != null) [ "--attic-token-file" (toString cfg.attic.tokenFile) ])
     ++ cfg.extraArgs;
 
   proxyEnv = lib.optionalAttrs (cfg.proxy != null) {
@@ -141,6 +145,33 @@ in
       type = types.nullOr types.path;
       default = null;
       description = "Extra environment, e.g. GITHUB_TOKEN=... (the version lookups use the GitHub API).";
+    };
+
+    attic = {
+      server = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "https://attic.shenrs.eu";
+        description = ''
+          Attic server to push the outputs of the packages that built (and passed their smoke test) to, so
+          that `pkg-update --apply/--update` finds them there instead of rebuilding. null: dry run.
+        '';
+      };
+      cache = mkOption {
+        type = types.str;
+        default = "nixos";
+        description = "Cache on that server. Attic signs what is pushed with this cache's key.";
+      };
+      tokenFile = mkOption {
+        type = types.nullOr types.path;
+        default = null;
+        example = "/etc/pkg-upgrade/attic_token";
+        description = ''
+          File with an Attic token that may push to the cache (a push-only token is enough), read at the start
+          of every cycle. A path as a string, not a store path. When the file does not exist (yet) the cycle
+          is a dry run and says so, so the file can be provided after the service started.
+        '';
+      };
     };
 
     extraArgs = mkOption {

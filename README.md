@@ -153,8 +153,9 @@ git add mirrors.json
 
 `tools/pkg-upgrade` (module `services.pkg-upgrade`, `nixos/pkg-upgrade.nix`) finds newer upstream
 versions, builds them on a builder host and publishes what worked, so `pkg-update` can read the
-result instead of probing upstream. **It never commits or pushes to the repository.** It is a dry
-run for now: builds are checked but not pushed to a binary cache (`"dry_run": true` in the report).
+result instead of probing upstream. **It never commits or pushes to the repository.** With an Attic
+token it also pushes each built output to a binary cache (see "Built outputs in Attic"); without one
+it is a dry run (`"dry_run": true` in the report).
 
 ```bash
 pkg-upgrade --run --git https://github.com/shen390s/my-nix-channel.git      # one cycle (or: ... retex llmfit)
@@ -196,6 +197,20 @@ verdict instead of trying again, and `--upstream` ignores the server altogether.
 `--apply` refuses when your files differ from the repository revision the server built from, re-hashes
 the sources before keeping the patch (`--no-verify` skips that), and `--build` builds it locally. With
 the server unreachable (off the LAN) `--check` and `--update` say so once and ask upstream directly.
+
+**Built outputs in Attic.** With `--attic-server https://attic.shenrs.eu --attic-cache nixos
+--attic-token-file <file>` (module: `services.pkg-upgrade.attic.{server,cache,tokenFile}`), a built and
+smoke-tested output is pushed with `attic push`, and the server checks that `<hash>.narinfo` is served.
+The report then carries `candidate.cache = {url, public_key, store_path, pushed_at, verified}`. A missing or
+empty token file means dry run; a push failure is recorded as `candidate.push_error` and never fails the
+build. A candidate built earlier and never pushed is pushed on a later cycle if its store path still
+exists. Only the first output of a multi-output package is pushed. Reading the cache needs no token.
+`pkg-update --apply/--update` compares `nix eval .#<attr>.outPath` after applying with the pushed store
+path: if equal, a build here is a download (`--build` adds the cache as substituter for that build); if
+not (for example a local change to `package.nix`), it says the cache will not help. In `site_configs`
+the incus1 bootstrap mints the push-only token (`atticd-atticadm make-token --push nixos`) into the
+container, so no secret is handled by hand. Notes: Attic keeps paths for the cache's retention period
+(14 days by default), and a LAN cache mirror in front of Attic (`localhost:8080`) may be asked first.
 
 The report lives in `<mirror dir>/_upgrades/`, which the mirror's nginx serves and `pkg-mirror --prune`
 never touches (like `.pkg-mirror/`, it is a reserved directory). The packages that build unattended

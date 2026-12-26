@@ -23,6 +23,12 @@ as before, and so is a package whose candidate no longer applies to your files. 
 names, packages the server marked failed or pinned are skipped (name one, or use --upstream, to try it here).
 --trial reports the server's verdict instead of trying again. --upstream ignores the server.
 
+Artifacts: when the server pushes what it built to an Attic cache, its report names the cache and the output
+path. After applying a candidate, pkg-update evaluates the package here and compares the output path: when
+it is the same path, the build is in the cache and building it here is a download (--build does that, with
+the cache added as a substituter for this one build); when it differs (another flake.lock or nixpkgs), it says
+so and a build here would not hit the cache.
+
 Without PKG, --check looks at every known package and --update upgrades every
 outdated one. Only the Python standard library is needed; `nix` must be on PATH.
 
@@ -508,7 +514,8 @@ def server_note(row):
     st = sv["status"]
     cand = sv.get("candidate") or {}
     if st == "built" and cand.get("version") == row["latest"]:
-        return f"built on {sv['builder']} ({age_text(cand['built_at'])} ago): pkg-update --apply {row['name']}"
+        cached = " and in the cache" if (cand.get("cache") or {}).get("verified") else ""
+        return f"built on {sv['builder']}{cached} ({age_text(cand['built_at'])} ago): pkg-update --apply {row['name']}"
     if st == "failed":
         return f"server build FAILED: {sv.get('reason') or 'see its log'}"
     if st in ("building", "pending"):
@@ -564,28 +571,44 @@ def cmd_check(names, as_json, server=None, upstream=False, preloaded=None):
     return res
 
 
+def local_out_path(attr):
+    """The output path `nix build .#attr` would produce from the files in this checkout (evaluation only)."""
+    p = subprocess.run(["nix", "eval", "--impure", "--raw", f".#{attr}.outPath"], cwd=ROOT,
+                       capture_output=True, text=True, env=nix_env(), timeout=900)
+    return p.stdout.strip() if p.returncode == 0 else None
+
+
+def cache_options(cache):
+    """nix build options that add the server's Attic cache for this one build."""
+    opts = ["--option", "extra-substituters", cache["url"]]
+    if cache.get("public_key"):
+        opts += ["--option", "extra-trusted-public-keys", cache["public_key"]]
+    return opts
+
+
 def apply_one(name, report, server, verify, build, nix_args):
     """Apply the server's built candidate of one package to the local files (staged, never committed).
 
-    Returns (state, ok). state: applied | uptodate | no-candidate | conflict | failed; ok is False when
-    something went wrong (a conflict or a failed check, or the optional local build failing)."""
+    Returns (state, ok, in_cache). state: applied | uptodate | no-candidate | conflict | failed; ok is False
+    when something went wrong (a conflict or a failed check, or the optional local build failing); in_cache
+    is True when the output path computed here is the one the server pushed to its Attic cache."""
     cfg = SOURCES[name]
     rec = report.get("packages", {}).get(name)
     local = current_version(cfg, open(pkg_file(cfg)).read())
     if not rec or rec.get("status") != "built" or not rec.get("candidate"):
         print(f"{name}: the server has no built candidate (status: {(rec or {}).get('status', 'unknown')})")
-        return "no-candidate", False
+        return "no-candidate", False, False
     cand = rec["candidate"]
     if not is_newer(local, cand["version"]):
         print(f"{name}: already at {local}")
-        return "uptodate", True
+        return "uptodate", True, False
     print(f"{name}: {short(local)} -> {short(cand['version'])} (built on {report.get('builder')}, "
           f"{age_text(cand['built_at'])} ago, smoke test {cand.get('smoke')})")
     try:
         patch = server_get(server, cand["patch"])
     except Exception as e:
         print(f"  FAILED: cannot fetch the patch: {e}")
-        return "failed", False
+        return "failed", False, False
     tmp = tempfile.NamedTemporaryFile(prefix="pkg-apply.", suffix=".diff", delete=False)
     tmp.write(patch)
     tmp.close()
@@ -595,22 +618,50 @@ def apply_one(name, report, server, verify, build, nix_args):
             print("  the patch does not apply to your files: they differ from repository revision "
                   f"{report.get('revision')} the server built from.\n  "
                   + chk.stderr.strip().replace("\n", "\n  ")[-300:])
-            return "conflict", False
+            return "conflict", False, False
         subprocess.run(["git", "-C", ROOT, "apply", "--index", tmp.name], check=True, capture_output=True)
         if verify:
             bad = verify_sources(cfg)
             if bad:
                 subprocess.run(["git", "-C", ROOT, "apply", "-R", "--index", tmp.name], capture_output=True)
                 print(f"  FAILED: {bad}\n  the patch was reverted")
-                return "failed", False
+                return "failed", False, False
         print("  applied and staged (not committed)")
         ok = True
+        attr = cfg.get("attr", name)
+        cache = cand.get("cache") or {}
+        in_cache = False
+        if cache.get("store_path") and verify and attr in flake_attrs():
+            mine = local_out_path(attr)
+            if mine == cache["store_path"]:
+                in_cache = bool(cache.get("verified"))
+                print(f"  output path {os.path.basename(mine)[:40]}... is the one the server built"
+                      + (": it is in the cache, a build here is a download" if in_cache else ""))
+            elif mine:
+                print(f"  note: this checkout would build {mine}, the server built {cache['store_path']}: "
+                      "the package or its inputs differ (a local change, another flake.lock or nixpkgs), "
+                      "so the cache will not have what a build here needs")
+            else:
+                print("  note: could not evaluate the package here to compare its output path")
         if build:
-            attr = cfg.get("attr", name)
-            rc, out, _ = nix_build(attr, shlex_split(nix_args))
-            print(f"  nix build .#{attr}: " + ("ok" if rc == 0 else "FAILED\n" + out[-800:]))
+            extra = shlex_split(nix_args) + (cache_options(cache) if in_cache and cache.get("url") else [])
+            rc, out, outs = nix_build(attr, extra)
+            how = ""
+            if rc == 0:
+                src = None
+                if outs:
+                    m = re.search(r"copying path '" + re.escape(outs[0]) + r"' from '([^']+)'", out)
+                    src = m.group(1) if m else None
+                if src:
+                    mine = bool(cache.get("url")) and src.startswith(cache["url"])
+                    how = f" (downloaded from {'the server' + chr(39) + 's cache' if mine else src})"
+                elif "building '" in out:
+                    how = " (built here)"
+                else:
+                    how = " (already in the local store)"
+            print(f"  nix build .#{attr}: " + (f"ok{how}" if rc == 0 else "FAILED\n" + out[-800:]))
             ok = rc == 0
-        return "applied", ok
+        return "applied", ok, in_cache
     finally:
         os.unlink(tmp.name)
 
@@ -626,7 +677,7 @@ def cmd_apply(names, server, verify, build, nix_args):
         return 1
     ok_all, applied = True, 0
     for name in names:
-        state, ok = apply_one(name, report, server, verify, build, nix_args)
+        state, ok, _ = apply_one(name, report, server, verify, build, nix_args)
         applied += state == "applied"
         ok_all = ok_all and ok
     if applied:
@@ -663,7 +714,7 @@ def reuse_from_server(names, args, base, report, explicit):
                       f"{age_text(cand['built_at'])} ago, smoke test {cand.get('smoke')}; nothing to try here "
                       "(--upstream tries it here anyway)")
                 continue
-            state, ok1 = apply_one(n, report, base, not args.no_verify, args.build, args.nix_args)
+            state, ok1, in_cache = apply_one(n, report, base, not args.no_verify, args.build, args.nix_args)
             if state == "conflict":
                 print(f"  computing {n} here instead")
                 todo.append(n)
@@ -671,7 +722,8 @@ def reuse_from_server(names, args, base, report, explicit):
             applied += state == "applied"
             ok = ok and ok1
             if state == "applied" and not args.build:
-                print("  build: not repeated here (the server built it); --build builds it here too")
+                print("  build: not repeated here (the server built it); --build "
+                      + ("fetches it from the server's cache" if in_cache else "builds it here too"))
         elif explicit:
             todo.append(n)  # named on the command line: try it here even though the server could not
         else:

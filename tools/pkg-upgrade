@@ -16,13 +16,19 @@ One cycle:
      `pkg-update --update` logic), `nix build` it, run the binary's smoke test
   4. publish <publish-dir>/upgrades.json (+ candidates/<pkg>/<version>/{patch.diff,build.log,meta.json})
 
-DRY RUN: this version only builds and reports. Nothing is pushed to a binary cache yet
-(`"dry_run": true` in upgrades.json); the hook for `attic push` goes after a successful build.
+ARTIFACTS: with --attic-server, --attic-cache and --attic-token-file, the output of every package that
+built and passed its smoke test is pushed to that Attic cache (`attic push`; Attic signs it with the
+cache's key) and its narinfo is checked on the cache, so a client that applies the candidate finds the
+build there instead of rebuilding it. Without them, or when the token file is missing or unreadable, it is
+a DRY RUN: it builds and reports, nothing is pushed (`"dry_run": true` in upgrades.json). A failed push
+never fails the build: the candidate stays `built`, with `push_error`.
 
 upgrades.json (what pkg-update reads), per package:
   status   up-to-date | built | failed | building | manual | pinned | lookup-failed
   current  version in the repository          latest   newest upstream version
-  candidate  {version, patch, log, store_path, smoke, built_at}   (status built)
+  candidate  {version, patch, log, store_path, smoke, built_at, cache}   (status built)
+             cache = {url, public_key, store_path, pushed_at, verified} once the output is in the Attic cache
+             (url: the substituter, public_key: its signing key), or push_error when the push failed
   reason   why a package is manual / failed
 `built` means: the bumped package built and its smoke test passed. A package that was built or
 failed for the same upstream version is not rebuilt (failures are retried after --retry-failed-after).
@@ -47,7 +53,9 @@ import socket
 import subprocess
 import sys
 import time
+import tempfile
 import types
+import urllib.request
 
 sys.dont_write_bytecode = True
 
@@ -142,6 +150,76 @@ def reset_work(work):
     git(work, "clean", "-fdq", "--", "pkgs")
 
 
+def attic_settings(a):
+    """(endpoint, cache, token) when pushing to Attic is configured and usable, else (None, reason)."""
+    server, cache, tokenfile = (getattr(a, k, None) for k in ("attic_server", "attic_cache", "attic_token_file"))
+    if not (server and cache and tokenfile):
+        return None, "not configured"
+    try:
+        token = open(tokenfile).read().strip()
+    except OSError as e:
+        return None, f"token file {tokenfile}: {e.strerror or e}"
+    if not token:
+        return None, f"token file {tokenfile} is empty"
+    return (server.rstrip("/"), cache, token), None
+
+
+def attic_cache_info(endpoint, cache, token):
+    """The cache's public settings from the Attic API: substituter URL and signing public key."""
+    info = {"url": f"{endpoint}/{cache}", "public_key": None}
+    try:
+        req = urllib.request.Request(f"{endpoint}/_api/v1/cache-config/{cache}",
+                                     headers={"Authorization": f"Bearer {token}", "User-Agent": "pkg-upgrade"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            cfg = json.load(r)
+        info["url"] = (cfg.get("substituter_endpoint") or info["url"]).rstrip("/")
+        info["public_key"] = cfg.get("public_key")
+    except Exception as e:
+        log(f"   cache settings of {cache} not readable ({e}); using {info['url']} without a public key")
+    return info
+
+
+def push_to_attic(a, store_path, state_dir):
+    """`attic push` of one store path. Returns {"cache": {...}} or {"push_error": text}."""
+    cfg, why = attic_settings(a)
+    if not cfg:
+        return {"push_error": why}
+    endpoint, cache, token = cfg
+    tmp = tempfile.mkdtemp(prefix="attic.", dir=state_dir)
+    try:
+        os.chmod(tmp, 0o700)
+        os.makedirs(os.path.join(tmp, "attic"))
+        conf = os.path.join(tmp, "attic", "config.toml")
+        fd = os.open(conf, os.O_WRONLY | os.O_CREAT, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(f'default-server = "pkgupgrade"\n\n[servers.pkgupgrade]\nendpoint = "{endpoint}"\ntoken = "{token}"\n')
+        env = dict(os.environ, XDG_CONFIG_HOME=tmp)
+        log(f"   attic push {cache} {store_path}")
+        try:
+            p = subprocess.run(["attic", "push", f"pkgupgrade:{cache}", store_path], env=env,
+                               capture_output=True, text=True, timeout=int(getattr(a, "push_timeout", 1800)))
+        except FileNotFoundError:
+            return {"push_error": "the attic client is not installed"}
+        except subprocess.TimeoutExpired:
+            return {"push_error": "attic push timed out"}
+        if p.returncode != 0:
+            err = (p.stderr or p.stdout).strip().splitlines()
+            return {"push_error": ("attic push failed: " + (err[-1] if err else f"exit {p.returncode}"))[:300]}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    info = attic_cache_info(endpoint, cache, token)
+    narinfo = f"{info['url']}/{os.path.basename(store_path)[:32]}.narinfo"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(narinfo, headers={"User-Agent": "pkg-upgrade"}), timeout=30) as r:
+            verified = r.status == 200
+    except Exception:
+        verified = False
+    if not verified:
+        log(f"   warning: {narinfo} is not served yet")
+    info.update(store_path=store_path, pushed_at=time.time(), verified=verified)
+    return {"cache": info}
+
+
 def candidate_dir(publish, name, version):
     return os.path.join(publish, "candidates", name, version)
 
@@ -222,6 +300,8 @@ def build_candidate(upd, name, cfg, current, latest, a, work, publish):
         candidate = {"version": latest, "patch": f"{rel}/patch.diff", "meta": f"{rel}/meta.json",
                      "log": f"{rel}/build.log", "store_path": store_path, "smoke": smoke,
                      "built_at": time.time(), "build_seconds": round(time.time() - started)}
+        if a.pushing:
+            candidate.update(push_to_attic(a, store_path, os.path.abspath(a.state_dir)))
     try:
         reset_work(work)
     except RuntimeError as e:
@@ -269,6 +349,13 @@ def cycle(a):
 
     t0 = time.time()
     log(f"== cycle started {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(t0))}")
+    a.pushing = False
+    cfg, why = attic_settings(a)
+    if cfg:
+        a.pushing = True
+        log(f"attic: pushing built outputs to {cfg[0]} cache '{cfg[1]}'")
+    elif why != "not configured":
+        log(f"attic: push disabled ({why}); dry run")
     work, rev, err = refresh_work(state_dir, a.git, a.branch)
     if err:
         log(f"git refresh FAILED ({a.git}): {err}")
@@ -286,7 +373,7 @@ def cycle(a):
     with cf.ThreadPoolExecutor(8) as ex:
         found = {r["name"]: r for r in ex.map(upd.check_one, names)}
 
-    report = {"generated": t0, "revision": rev, "repo": a.git, "branch": a.branch, "dry_run": True,
+    report = {"generated": t0, "revision": rev, "repo": a.git, "branch": a.branch, "dry_run": not a.pushing,
               "builder": socket.gethostname(), "packages": {}}
     pk = report["packages"]
     todo = []
@@ -326,6 +413,16 @@ def cycle(a):
             retry_wait = parse_duration(a.retry_failed_after)
             if same and cand_ok:
                 rec.update({k: old[k] for k in ("status", "candidate", "log") if k in old})
+                oc = rec.get("candidate") or {}
+                if a.pushing and not (oc.get("cache") or {}).get("verified"):
+                    if oc.get("store_path") and os.path.exists(oc["store_path"]):
+                        log(f"-- {name}: built earlier, pushing it now")
+                        oc.pop("push_error", None)
+                        oc.update(push_to_attic(a, oc["store_path"], state_dir))
+                    else:
+                        rec["status"] = "pending"  # the output was garbage-collected: build it again
+                        rec.pop("candidate", None)
+                        todo.append(name)
             elif same and old.get("status") == "failed" and t0 - old.get("finished", 0) < retry_wait:
                 rec.update({k: old[k] for k in ("status", "reason", "log", "finished") if k in old})
             else:
@@ -417,6 +514,11 @@ def main():
     ap.add_argument("--timeout", type=int, default=10800, help="seconds allowed per package (default 3h)")
     ap.add_argument("--max", type=int, default=0, metavar="N", help="build at most N packages per cycle")
     ap.add_argument("--retry-failed-after", default="24h", metavar="DURATION")
+    ap.add_argument("--attic-server", metavar="URL", help="Attic server to push built outputs to, e.g. https://attic.shenrs.eu")
+    ap.add_argument("--attic-cache", metavar="NAME", help="cache on that server (e.g. nixos)")
+    ap.add_argument("--attic-token-file", metavar="PATH",
+                    help="file with a push token for that cache; missing or unreadable means dry run")
+    ap.add_argument("--push-timeout", type=int, default=1800, help="seconds allowed for one attic push")
     ap.add_argument("--interval", default="12h", metavar="DURATION", help="--daemon: time between cycles")
     a = ap.parse_args()
     if (a.run or a.daemon) and not a.git:
