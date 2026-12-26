@@ -1,12 +1,12 @@
 {
-  "version": "2.11.1",
+  "version": "2.12.1",
   "description": "LuaLaTeX-compatible TeX engine written in Rust",
   "homepage": "https://gitlab.com/severin-lemaignan/retex",
   "license": "cc0",
   "sources": {
     "src": {
       "url": "https://gitlab.com/api/v4/projects/87761629/packages/generic/retex/{version}/retex-{version}-x86_64-linux.tar.gz",
-      "hash": "sha256-GjN2bMEmUHvxnE2IFbnQi+M8C77YCDzWhDV+oF7xEyo="
+      "hash": "sha256-zRycY6RMPBDwZ7Yad9I/L/UUsmuZgSjEnwuSQm35V0Y="
     }
   },
   "update": {

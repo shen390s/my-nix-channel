@@ -7,7 +7,7 @@
     "Every download is verified against the hash in meta.json, so a mirror cannot change the content, only its availability.",
     "upgradeServer: where tools/pkg-upgrade publishes upgrades.json, e.g. http://172.16.1.27/_upgrades. tools/pkg-update --check reads it instead of asking upstream (ignored by the Nix fetchers)."
   ],
-  "upgradeServer": "",
+  "upgradeServer": "http://172.16.1.27/_upgrades",
   "rewrites": [],
   "hashedMirrors": []
 }
