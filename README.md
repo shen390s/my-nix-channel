@@ -178,12 +178,24 @@ an upstream lookup failure keeps an earlier built candidate. Packages that need 
 tools/pkg-update --check                  # versions and the server's verdict per package; no GitHub API calls
 tools/pkg-update --check --upstream       # ignore the server and ask upstream
 tools/pkg-update --apply llmfit           # apply the server's built candidate: git apply --index, hashes re-checked
+tools/pkg-update --update                 # the same for every package the server built; the rest is computed here
 git diff --cached && git commit           # reviewing and committing stays with you
 ```
 
+**`--update` reuses the server's work.** For each outdated package the server has a `built` candidate
+for, `--update` applies that candidate (the new version, source hashes, `cargoHash`/`npmDepsHash`,
+lockfiles) instead of prefetching, resolving dependency hashes and building again: three packages take
+about 2 seconds instead of minutes. It re-hashes the sources for this machine's system and does not repeat
+the build, since the server built and smoke-tested it (`--build` builds it here too, `--verify-all` also
+re-hashes the aarch64 and darwin sources, `--no-verify` skips the re-hash). Packages the server did not
+build (`manual`, not yet built, an upstream that moved on since) are computed here exactly as before, and so
+is a package whose patch no longer applies to your files. In a run without package names, packages the
+server reports as `failed` or `pinned` are skipped; naming one tries it here. `--trial` prints the server's
+verdict instead of trying again, and `--upstream` ignores the server altogether.
+
 `--apply` refuses when your files differ from the repository revision the server built from, re-hashes
-every source before keeping the patch (`--no-verify` skips that), and `--build` builds it locally. With
-the server unreachable (off the LAN) `--check` says so and asks upstream directly.
+the sources before keeping the patch (`--no-verify` skips that), and `--build` builds it locally. With
+the server unreachable (off the LAN) `--check` and `--update` say so once and ask upstream directly.
 
 The report lives in `<mirror dir>/_upgrades/`, which the mirror's nginx serves and `pkg-mirror --prune`
 never touches (like `.pkg-mirror/`, it is a reserved directory). The packages that build unattended

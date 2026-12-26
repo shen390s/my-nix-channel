@@ -16,6 +16,13 @@ upstream lookup; --upstream forces direct lookups). --apply PKG applies the serv
 files (meta.json and lock files), checks the source hashes, and stages it with git; it never commits:
 review `git diff --cached` and commit yourself. Add --build to build it locally afterwards.
 
+With a server, --update does the same for every package the server has built: instead of prefetching,
+resolving dependency hashes and building again, it applies the server's candidate (the work is done once,
+on the builder) and only re-checks the source hashes. Packages the server has not built are computed here
+as before, and so is a package whose candidate no longer applies to your files. In a run without package
+names, packages the server marked failed or pinned are skipped (name one, or use --upstream, to try it here).
+--trial reports the server's verdict instead of trying again. --upstream ignores the server.
+
 Without PKG, --check looks at every known package and --update upgrades every
 outdated one. Only the Python standard library is needed; `nix` must be on PATH.
 
@@ -511,9 +518,11 @@ def server_note(row):
     return f"server: {st}"
 
 
-def cmd_check(names, as_json, server=None, upstream=False):
+def cmd_check(names, as_json, server=None, upstream=False, preloaded=None):
     report, note = None, None
-    if server and not upstream:
+    if preloaded is not None:  # (report or None, effective server base): fetched once by the caller
+        report, server = preloaded
+    elif server and not upstream:
         report, err, server = server_report(server)
         if err:
             note = f"upgrade server {server}: {err}; asking upstream directly"
@@ -555,8 +564,59 @@ def cmd_check(names, as_json, server=None, upstream=False):
     return res
 
 
+def apply_one(name, report, server, verify, build, nix_args):
+    """Apply the server's built candidate of one package to the local files (staged, never committed).
+
+    Returns (state, ok). state: applied | uptodate | no-candidate | conflict | failed; ok is False when
+    something went wrong (a conflict or a failed check, or the optional local build failing)."""
+    cfg = SOURCES[name]
+    rec = report.get("packages", {}).get(name)
+    local = current_version(cfg, open(pkg_file(cfg)).read())
+    if not rec or rec.get("status") != "built" or not rec.get("candidate"):
+        print(f"{name}: the server has no built candidate (status: {(rec or {}).get('status', 'unknown')})")
+        return "no-candidate", False
+    cand = rec["candidate"]
+    if not is_newer(local, cand["version"]):
+        print(f"{name}: already at {local}")
+        return "uptodate", True
+    print(f"{name}: {short(local)} -> {short(cand['version'])} (built on {report.get('builder')}, "
+          f"{age_text(cand['built_at'])} ago, smoke test {cand.get('smoke')})")
+    try:
+        patch = server_get(server, cand["patch"])
+    except Exception as e:
+        print(f"  FAILED: cannot fetch the patch: {e}")
+        return "failed", False
+    tmp = tempfile.NamedTemporaryFile(prefix="pkg-apply.", suffix=".diff", delete=False)
+    tmp.write(patch)
+    tmp.close()
+    try:
+        chk = subprocess.run(["git", "-C", ROOT, "apply", "--check", "--index", tmp.name], capture_output=True, text=True)
+        if chk.returncode != 0:
+            print("  the patch does not apply to your files: they differ from repository revision "
+                  f"{report.get('revision')} the server built from.\n  "
+                  + chk.stderr.strip().replace("\n", "\n  ")[-300:])
+            return "conflict", False
+        subprocess.run(["git", "-C", ROOT, "apply", "--index", tmp.name], check=True, capture_output=True)
+        if verify:
+            bad = verify_sources(cfg)
+            if bad:
+                subprocess.run(["git", "-C", ROOT, "apply", "-R", "--index", tmp.name], capture_output=True)
+                print(f"  FAILED: {bad}\n  the patch was reverted")
+                return "failed", False
+        print("  applied and staged (not committed)")
+        ok = True
+        if build:
+            attr = cfg.get("attr", name)
+            rc, out, _ = nix_build(attr, shlex_split(nix_args))
+            print(f"  nix build .#{attr}: " + ("ok" if rc == 0 else "FAILED\n" + out[-800:]))
+            ok = rc == 0
+        return "applied", ok
+    finally:
+        os.unlink(tmp.name)
+
+
 def cmd_apply(names, server, verify, build, nix_args):
-    """Apply the server's built candidates to the local files (staged, never committed)."""
+    """--apply: the server's built candidates, for the named packages."""
     if not server:
         print("no upgrade server: use --server URL or set upgradeServer in mirrors.json", file=sys.stderr)
         return 2
@@ -564,67 +624,84 @@ def cmd_apply(names, server, verify, build, nix_args):
     if err:
         print(f"upgrade server {server}: {err}", file=sys.stderr)
         return 1
-    ok_all = True
-    applied = 0
+    ok_all, applied = True, 0
     for name in names:
-        cfg = SOURCES[name]
-        rec = report.get("packages", {}).get(name)
-        local = current_version(cfg, open(pkg_file(cfg)).read())
-        if not rec or rec.get("status") != "built" or not rec.get("candidate"):
-            print(f"{name}: the server has no built candidate (status: {(rec or {}).get('status', 'unknown')})")
-            ok_all = False
-            continue
-        cand = rec["candidate"]
-        if not is_newer(local, cand["version"]):
-            print(f"{name}: already at {local}")
-            continue
-        print(f"{name}: {short(local)} -> {short(cand['version'])} (built on {report.get('builder')}, "
-              f"{age_text(cand['built_at'])} ago, smoke test {cand.get('smoke')})")
-        try:
-            patch = server_get(server, cand["patch"])
-        except Exception as e:
-            print(f"  FAILED: cannot fetch the patch: {e}")
-            ok_all = False
-            continue
-        tmp = tempfile.NamedTemporaryFile(prefix="pkg-apply.", suffix=".diff", delete=False)
-        tmp.write(patch)
-        tmp.close()
-        try:
-            chk = subprocess.run(["git", "-C", ROOT, "apply", "--check", "--index", tmp.name], capture_output=True, text=True)
-            if chk.returncode != 0:
-                print("  FAILED: the patch does not apply to your files: they differ from repository revision "
-                      f"{report.get('revision')} the server built from (pull first, or use --update).\n  "
-                      + chk.stderr.strip().replace("\n", "\n  ")[-300:])
-                ok_all = False
-                continue
-            subprocess.run(["git", "-C", ROOT, "apply", "--index", tmp.name], check=True, capture_output=True)
-            if verify:
-                bad = verify_sources(cfg)
-                if bad:
-                    subprocess.run(["git", "-C", ROOT, "apply", "-R", "--index", tmp.name], capture_output=True)
-                    print(f"  FAILED: {bad}\n  the patch was reverted")
-                    ok_all = False
-                    continue
-            print("  applied and staged (not committed)")
-            applied += 1
-            if build:
-                attr = cfg.get("attr", name)
-                rc, out, _ = nix_build(attr, shlex_split(nix_args))
-                print(f"  nix build .#{attr}: " + ("ok" if rc == 0 else "FAILED\n" + out[-800:]))
-                ok_all = ok_all and rc == 0
-        finally:
-            os.unlink(tmp.name)
+        state, ok = apply_one(name, report, server, verify, build, nix_args)
+        applied += state == "applied"
+        ok_all = ok_all and ok
     if applied:
         print("\nReview with `git diff --cached`, then commit it yourself.")
     return 0 if ok_all else 1
 
 
+def server_view(args):
+    """(base, report) of the upgrade server for --update/--trial, or (None, None): no server configured,
+    --upstream, or unreachable (said once, then everything is computed here)."""
+    base = server_url(args)
+    if not base or args.upstream:
+        return None, None
+    report, err, base = server_report(base)
+    if err:
+        print(f"upgrade server {base}: {err}; computing the upgrades here", file=sys.stderr)
+        return None, None
+    return base, report
+
+
+def reuse_from_server(names, args, base, report, explicit):
+    """Take what the server already built. Returns (names still to compute here, ok, number applied)."""
+    todo, ok, applied = [], True, 0
+    for n in names:
+        rec = report.get("packages", {}).get(n) or {}
+        status, cand = rec.get("status"), rec.get("candidate") or {}
+        built = status == "built" and cand.get("version") == rec.get("latest")
+        if args.version or not (built or status in ("failed", "pinned")):
+            todo.append(n)  # not built by the server (or a specific version was asked for): compute here
+            continue
+        if built:
+            if args.trial:
+                print(f"{n}: {short(rec['current'])} -> {short(cand['version'])}: built on {report.get('builder')} "
+                      f"{age_text(cand['built_at'])} ago, smoke test {cand.get('smoke')}; nothing to try here "
+                      "(--upstream tries it here anyway)")
+                continue
+            state, ok1 = apply_one(n, report, base, not args.no_verify, args.build, args.nix_args)
+            if state == "conflict":
+                print(f"  computing {n} here instead")
+                todo.append(n)
+                continue
+            applied += state == "applied"
+            ok = ok and ok1
+            if state == "applied" and not args.build:
+                print("  build: not repeated here (the server built it); --build builds it here too")
+        elif explicit:
+            todo.append(n)  # named on the command line: try it here even though the server could not
+        else:
+            why = rec.get("reason") or status
+            print(f"{n}: skipped, the server reports {status} ({why[:110]}); name it to try it here")
+    return todo, ok, applied
+
+
+SYSTEM_KEY = re.compile(r"^(x86_64|aarch64|i686)-(linux|darwin)$")
+VERIFY_ALL = False  # --verify-all: also re-hash the sources of other systems
+
+
+def host_system():
+    u = os.uname()
+    return f"{ {'arm64': 'aarch64', 'amd64': 'x86_64'}.get(u.machine, u.machine) }-{u.sysname.lower()}"
+
+
 def verify_sources(cfg):
-    """Re-hash every non-fixed source of the (now applied) meta.json; return a problem text or None."""
+    """Re-hash the sources of the (now applied) meta.json; return a problem text or None.
+
+    Only this machine's system is re-checked by default: sources of other systems (aarch64, darwin) are
+    usually not in the LAN mirror, so checking them means downloading every tarball again, and a wrong
+    hash there still fails loudly (Nix verifies every hash at fetch time) when that system builds."""
     meta = json.load(open(pkg_file(cfg)))
-    n = 0
+    n, skipped, host = 0, 0, host_system()
     for key, src in meta.get("sources", {}).items():
         if src.get("fixed") or not src.get("hash"):
+            continue
+        if not VERIFY_ALL and SYSTEM_KEY.match(key) and key != host:
+            skipped += 1
             continue
         url, unpack = source_url(src, meta["version"])
         try:
@@ -634,7 +711,8 @@ def verify_sources(cfg):
         if got != src["hash"]:
             return f"source {key} hashes to {got}, the candidate says {src['hash']}"
         n += 1
-    print(f"  verified {n} source hash(es)")
+    print(f"  verified {n} source hash(es)"
+          + (f"; {skipped} other-system source(s) not re-checked (--verify-all)" if skipped else ""))
     return None
 
 
@@ -945,11 +1023,14 @@ def main():
     ap.add_argument("--no-build", action="store_true", help="--update: skip the verification nix build")
     ap.add_argument("--keep-failed", action="store_true", help="--update: keep edited files when a step fails")
     ap.add_argument("--server", metavar="URL", help="upgrade server (default: upgradeServer in mirrors.json)")
-    ap.add_argument("--upstream", action="store_true", help="--check: ignore the server, ask upstream directly")
-    ap.add_argument("--no-verify", action="store_true", help="--apply: do not re-hash the sources")
-    ap.add_argument("--build", action="store_true", help="--apply: nix build the package afterwards")
+    ap.add_argument("--upstream", action="store_true", help="ignore the server: ask upstream and compute upgrades here")
+    ap.add_argument("--no-verify", action="store_true", help="--apply/--update: do not re-hash the sources of a server candidate")
+    ap.add_argument("--verify-all", action="store_true", help="also re-hash the sources of other systems (aarch64, darwin)")
+    ap.add_argument("--build", action="store_true", help="--apply/--update: nix build a package taken from the server here too")
     ap.add_argument("--nix-args", default="", help='extra args for nix build, e.g. "--builders \'\'"')
     args = ap.parse_args()
+    global VERIFY_ALL
+    VERIFY_ALL = args.verify_all
 
     if args.list:
         for n, c in SOURCES.items():
@@ -977,17 +1058,24 @@ def main():
     if args.version and len(names) != 1:
         print("--version needs exactly one package", file=sys.stderr)
         return 2
+    base, report = server_view(args)
     if not args.packages:
-        res = cmd_check(names, False)
+        res = cmd_check(names, False, preloaded=(report, base))
         names = [r["name"] for r in res if r["status"] == "outdated"]
         print()
-    ok = True
+    ok, reused = True, 0
+    if report:
+        names, ok, reused = reuse_from_server(names, args, base, report, bool(args.packages))
     for n in names:
         try:
             ok = update_one(n, args, args.version) and ok
         except Fail as e:
             print(f"{n}: FAILED: {e}")
             ok = False
+    if reused:
+        print(f"\n{reused} package(s) taken from the upgrade server"
+              + (f", {len(names)} computed here" if names else "")
+              + ". Review with `git diff --cached`, then commit it yourself.")
     return 0 if ok else 1
 
 
