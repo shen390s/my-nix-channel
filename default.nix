@@ -1,4 +1,4 @@
-{pkgs, uv2nix ? null, pyproject-nix ? null, pyproject-build-systems ? null, npm-lockfile-fix-pkg ? null, ...}:
+{pkgs, uv2nix ? null, pyproject-nix ? null, pyproject-build-systems ? null, npm-lockfile-fix-pkg ? null, claude-code-pkg ? null, ...}:
 with pkgs;
 let
   # Mirror-aware fetchers (configured by ./mirrors.json). Every package built
@@ -146,4 +146,7 @@ in
   my-ttf-fonts = my-ttf-fonts;
   zed = zed;
   agent-orchestrator = agent-orchestrator;
+} // lib.optionalAttrs (claude-code-pkg != null) {
+  # from the flake input claude-code-nix (github:sadjow/claude-code-nix), not built here
+  claude-code = claude-code-pkg;
 }

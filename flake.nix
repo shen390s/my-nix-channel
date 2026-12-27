@@ -20,9 +20,15 @@
       url = "github:jeslie0/npm-lockfile-fix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Claude Code, packaged and kept current upstream; re-exported as
+    # packages.<system>.claude-code. Update with: nix flake update claude-code-nix
+    claude-code-nix = {
+      url = "github:sadjow/claude-code-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
-  outputs = { self, nixpkgs, flake-utils, uv2nix, pyproject-nix, pyproject-build-systems, npm-lockfile-fix }:
+  outputs = { self, nixpkgs, flake-utils, uv2nix, pyproject-nix, pyproject-build-systems, npm-lockfile-fix, claude-code-nix }:
     let
       supportedSystems = [ "x86_64-linux" ];
     in
@@ -32,6 +38,7 @@
           xpkgs = import ./default.nix {
             inherit pkgs uv2nix pyproject-nix pyproject-build-systems;
             npm-lockfile-fix-pkg = npm-lockfile-fix.packages.${system}.default;
+            claude-code-pkg = claude-code-nix.packages.${system}.claude-code;
           };
         in rec {
           packages = xpkgs;
