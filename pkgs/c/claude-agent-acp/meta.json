@@ -1,5 +1,5 @@
 {
-  "version": "0.120.0",
+  "version": "0.120.1",
   "description": "ACP adapter for the Claude Agent SDK - use Claude Agent SDK from ACP-compatible clients",
   "homepage": "https://github.com/agentclientprotocol/claude-agent-acp",
   "license": "asl20",
@@ -8,16 +8,13 @@
       "owner": "agentclientprotocol",
       "repo": "claude-agent-acp",
       "rev": "v{version}",
-      "hash": "sha256-48Z0QI2tnaaq82ZziqUlNCdk18KjZ6fQklQJTcg2eC0="
+      "hash": "sha256-bTn1X6EelsB0ahQvMRpEBihzNZMAx/fP5Jq8osn2a8I="
     }
   },
   "depHashes": {
-    "npmDepsHash": "sha256-AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+    "npmDepsHash": "sha256-StosJhsAKrBK3enCeNrgmZbA6tsZ4aZtGJGnz0/Smu0="
   },
   "update": {
-    "src": [
-      "github",
-      "agentclientprotocol/claude-agent-acp"
-    ]
+    "src": ["github", "agentclientprotocol/claude-agent-acp"]
   }
 }
