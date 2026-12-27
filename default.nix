@@ -1,4 +1,4 @@
-{pkgs, uv2nix ? null, pyproject-nix ? null, pyproject-build-systems ? null, npm-lockfile-fix-pkg ? null, claude-code-pkg ? null, ...}:
+{pkgs, uv2nix ? null, pyproject-nix ? null, pyproject-build-systems ? null, npm-lockfile-fix-pkg ? null, ...}:
 with pkgs;
 let
   # Mirror-aware fetchers (configured by ./mirrors.json). Every package built
@@ -87,6 +87,7 @@ let
   codegraph = callPackage ./pkgs/c/codegraph/package.nix {};
   crush = callPackage ./pkgs/c/crush/package.nix {};
   claude-agent-acp = callPackage ./pkgs/c/claude-agent-acp/package.nix {};
+  claude-code = callPackage ./pkgs/c/claude-code/package.nix {};
   texcraft = callPackage ./pkgs/t/texcraft/package.nix {};
   retex = callPackage ./pkgs/r/retex/package.nix {};
   pkg-mirror = callPackage ./pkgs/p/pkg-mirror/package.nix {};
@@ -128,6 +129,7 @@ in
   codegraph = codegraph;
   crush = crush;
   claude-agent-acp = claude-agent-acp;
+  claude-code = claude-code;
   texcraft = texcraft;
   retex = retex;
   pkg-mirror = pkg-mirror;
@@ -146,7 +148,4 @@ in
   my-ttf-fonts = my-ttf-fonts;
   zed = zed;
   agent-orchestrator = agent-orchestrator;
-} // lib.optionalAttrs (claude-code-pkg != null) {
-  # from the flake input claude-code-nix (github:sadjow/claude-code-nix), not built here
-  claude-code = claude-code-pkg;
 }

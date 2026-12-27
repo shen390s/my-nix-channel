@@ -1,0 +1,21 @@
+{
+  "version": "2.1.358",
+  "description": "Claude Code - AI coding assistant in your terminal",
+  "homepage": "https://www.anthropic.com/claude-code",
+  "license": "unfree",
+  "sources": {
+    "x86_64-linux": {
+      "url": "https://downloads.claude.ai/claude-code-releases/{version}/linux-x64/claude",
+      "hash": "sha256-tIZ0Brv0BT5ifUZqRt3gi1CZYuTwzSQN7vwI7UQGF9U="
+    },
+    "aarch64-linux": {
+      "url": "https://downloads.claude.ai/claude-code-releases/{version}/linux-arm64/claude",
+      "hash": "sha256-jigpjmifhLj75m8J7PmsreYBpQODor9GMbsz3RwhxAE="
+    }
+  },
+  "update": {
+    "auto": true,
+    "src": ["claude-code", "latest"],
+    "note": "native binary of Anthropic's release channel (latest); packaging follows sadjow/claude-code-nix"
+  }
+}

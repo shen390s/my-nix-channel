@@ -34,7 +34,7 @@ Some packages (e.g. `crush`) have unfree licenses; build them with
 | `capnpc` | Cap'n Proto C compiler plugin |
 | `cedro` | C preprocessor extensions |
 | `claude-agent-acp` | ACP adapter for the Claude Agent SDK |
-| `claude-code` | Claude Code CLI, re-exported from the flake input [sadjow/claude-code-nix](https://github.com/sadjow/claude-code-nix) (`nix flake update claude-code-nix` to update) |
+| `claude-code` | Claude Code CLI (native binary; packaging after [sadjow/claude-code-nix](https://github.com/sadjow/claude-code-nix)) |
 | `codegraph` | Code graph analysis tool |
 | `craft-agents` | Agent-native AI assistant (AppImage) |
 | `crush` | Agentic coding in the terminal |

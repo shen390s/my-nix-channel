@@ -65,7 +65,7 @@ ROOT = os.environ.get("PKG_REPO") or os.path.dirname(os.path.dirname(os.path.abs
 # package.nix reads the file with builtins.fromJSON, so this tool edits JSON and
 # never has to patch Nix code. (Packages not yet migrated keep an update.json
 # holding just the "update" object and are patched in package.nix with regexes.)
-# Source kinds: github, gitlab, npm, kiro-cli, github-tags, github-commit.
+# Source kinds: github, gitlab, npm, kiro-cli, claude-code, github-tags, github-commit.
 # Optional keys:
 #   attr         flake attr when it differs from the directory name
 #   version_idx  which `version = "..."` line is the package version (default 0)
@@ -161,6 +161,17 @@ def latest_upstream(src):
         if not d:
             raise Fail("manifest not found")
         return d["version"]
+    if kind == "claude-code":
+        # Anthropic's release channel file ("latest" or "stable"): a bare version string
+        try:
+            with urllib.request.urlopen(f"https://downloads.claude.ai/claude-code-releases/{arg or 'latest'}",
+                                        timeout=30) as r:
+                v = r.read().decode().strip()
+        except Exception as e:
+            raise Fail(f"release channel unreachable: {e}")
+        if not re.fullmatch(r"\d+(\.\d+)+", v):
+            raise Fail(f"unexpected release channel content {v[:40]!r}")
+        return v
     if kind == "github-tags":
         d = http_json(f"https://api.github.com/repos/{arg}/tags?per_page=100")
         vs = [strip_v(t["name"]) for t in d or [] if re.fullmatch(r"[vV]?\d+(\.\d+)*", t["name"])]
