@@ -224,6 +224,15 @@ copied back into its store for the smoke test (give it a weekly `nix.gc`, and `s
 smoke tests of bwrap-wrapped AppImages must run). In `site_configs` this is the `pkg-upgrade` LXC on
 incus1 (`images/pkg-upgrade-lxc`), building on ollama through a restricted `pkg-builder` SSH key.
 
+**Cycles on push.** `.github/workflows/pkg-upgrade.yml` runs on every push to master that touches
+packages (and on manual dispatch) on a self-hosted runner labelled `pkg-upgrade`. In `site_configs` that
+runner lives in the `pkg-upgrade` LXC: the job writes `/var/lib/pkg-upgrade-trigger/request`, and a
+systemd path unit starts a cycle, after the one in progress if there is one. The runner cannot read the
+build key or the Attic token. It is switched on by a fine-grained GitHub token in the SOPS file
+`secrets/pkg-upgrade/runner_token` (see `images/pkg-upgrade-lxc`). Because the repository is public, set
+"Require approval for all outside collaborators" under Settings > Actions > General, so fork pull
+requests cannot run on the runner. The 12h timer stays, since new upstream releases need no push.
+
 To run it directly on a NixOS builder instead:
 
 ```nix

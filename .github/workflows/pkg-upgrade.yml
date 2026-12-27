@@ -1,0 +1,40 @@
+# Starts an upgrade cycle on the LAN upgrade server (tools/pkg-upgrade) right after a push, instead of
+# waiting for its 12h timer. The job runs on the self-hosted runner inside the pkg-upgrade LXC
+# (site_configs: images/pkg-upgrade-lxc). It only touches a trigger file; a systemd path unit there
+# starts the cycle (after the one in progress, if any). It never sees the build key or the Attic token.
+#
+# Security: a self-hosted runner on a public repository must not run code from forks. This workflow only
+# runs on pushes to master and manual dispatch, and the repository setting
+# "Settings > Actions > General > Fork pull request workflows" must require approval for all outside
+# contributors, so a fork's own workflow cannot reach the runner unapproved.
+name: pkg-upgrade
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "pkgs/**"
+      - "default.nix"
+      - "flake.nix"
+      - "flake.lock"
+      - "mirrors.json"
+      - "lib/**"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pkg-upgrade
+  cancel-in-progress: false
+
+jobs:
+  trigger:
+    if: github.repository == 'shen390s/my-nix-channel'
+    runs-on: [self-hosted, pkg-upgrade]
+    timeout-minutes: 5
+    steps:
+      - name: Request an upgrade cycle
+        run: |
+          printf '%s %s\n' "$GITHUB_SHA" "$(date -u +%FT%TZ)" > /var/lib/pkg-upgrade-trigger/request
+          echo "requested an upgrade cycle for $GITHUB_SHA"
+          echo "report: http://172.16.1.27/_upgrades/upgrades.json"
