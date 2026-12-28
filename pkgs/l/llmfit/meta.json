@@ -1,5 +1,5 @@
 {
-  "version": "1.1.27",
+  "version": "1.1.28",
   "description": "Right-size LLM models to your system hardware. Interactive TUI and CLI.",
   "homepage": "https://github.com/AlexsJones/llmfit",
   "license": "mit",
@@ -8,11 +8,11 @@
       "owner": "AlexsJones",
       "repo": "llmfit",
       "rev": "v{version}",
-      "hash": "sha256-Wr3foa+5HkVwF23UucjPXtgy3aUiSjwZeL6yTYN+pqA="
+      "hash": "sha256-FAb0xUDPMqSfwIFEmbEK7BISOIH8BiMFd0fv7QFZVcA="
     }
   },
   "depHashes": {
-    "cargoHash": "sha256-0sv5mZCcHAE1de0RNPvRprb0SdSqKgEL7D3uYW3q2Ok="
+    "cargoHash": "sha256-ngV5GLIPqzqFQL/nHINLHbYjUVNNPe4IN1RnQtxTu3A="
   },
   "update": {
     "auto": true,
