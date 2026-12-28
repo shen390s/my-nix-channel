@@ -1,22 +1,14 @@
 {
   lib,
   stdenv,
-  makeWrapper,
   callPackage,
   fetchFromGitHub,
-  python312,
-  electron,
-  ripgrep,
-  git,
-  openssh,
-  ffmpeg,
-  wl-clipboard,
-  xclip,
-  cage,
+  patchelf,
   uv2nix,
   pyproject-nix,
   pyproject-build-systems,
-  npm-lockfile-fix,
+  # still passed by default.nix; upstream no longer needs it (1.1.x)
+  npm-lockfile-fix ? null,
 }:
 let
   info = builtins.fromJSON (builtins.readFile ./meta.json);
@@ -28,34 +20,43 @@ let
     rev = at s.rev;
   };
 
-  # tirith is an optional security scanner that auto-downloads itself at runtime
-  # if not found on PATH; provide a stub so the nix package builds cleanly.
-  tirith = stdenv.mkDerivation {
-    pname = "tirith-stub";
-    version = "0";
-    dontUnpack = true;
-    installPhase = "mkdir -p $out/bin";
+  # Mirrors upstream nix/packages.nix (flake-parts, so not callable directly):
+  # pm/lock.json pins become derivations, then the `full` variant is built.
+  # pm-packages.nix patches patchelf with NixOS/patchelf#672 (the LOAD-overlap
+  # fix); patchelf >= 0.19.3 already contains it, and the patch then refuses to
+  # apply. Hand it a patchelf whose overrideAttrs is a no-op in that case.
+  patchelf' =
+    if lib.versionAtLeast patchelf.version "0.19.3"
+    then patchelf // { overrideAttrs = _: patchelf; }
+    else patchelf;
+  pmPackages = lib.filterAttrs (_: lib.isDerivation) (
+    callPackage "${src}/nix/pm-packages.nix" { patchelf = patchelf'; }
+  );
+
+  minimal = callPackage "${src}/nix/hermes-agent.nix" {
+    inherit uv2nix pyproject-nix pyproject-build-systems pmPackages;
+    inherit (info) version;
+    rev = at s.rev;
+    extraDependencyGroups = [ ];
   };
 in
-  callPackage "${src}/nix/hermes-agent.nix" {
-    inherit
-      lib
-      stdenv
-      makeWrapper
-      callPackage
-      python312
-      electron
-      ripgrep
-      git
-      openssh
-      ffmpeg
-      wl-clipboard
-      xclip
-      cage
-      tirith
-      uv2nix
-      pyproject-nix
-      pyproject-build-systems
-      npm-lockfile-fix
-      ;
+  # upstream's `default` (= full): every platform-portable optional integration
+  minimal.override {
+    defaultDependencyGroups = [
+      "anthropic"
+      "azure-identity"
+      "bedrock"
+      "daytona"
+      "edge-tts"
+      "exa"
+      "fal"
+      "feishu"
+      "firecrawl"
+      "messaging"
+      "modal"
+      "parallel-web"
+      "tts-premium"
+      "vercel"
+      "voice"
+    ] ++ lib.optionals stdenv.hostPlatform.isLinux [ "matrix" "matrix-e2ee" ];
   }

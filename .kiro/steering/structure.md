@@ -10,7 +10,7 @@ Alphabetical by first letter, then by package name. Each package is self-contain
 **Location**: `pkgs/<first-letter>/<package-name>/`  
 **Purpose**: Self-contained package definition  
 **Contents**: `package.nix` (required), plus any patches (`.patch`) or bundled assets (`.tar.gz`, etc.)  
-**Example**: `pkgs/k/kiro-crew/` contains `package.nix`, `fix-copytree-perms.patch`, `increase-timeouts.patch`, `dashboard.tar.gz`
+**Example**: `pkgs/k/kiro-crew/` contains `package.nix`, `meta.json`, `increase-timeouts.patch`
 
 ### Root flake
 **Location**: `flake.nix`  

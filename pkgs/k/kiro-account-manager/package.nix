@@ -11,6 +11,7 @@
 , webkitgtk_4_1
 , dbus
 , libayatana-appindicator
+, sqlite
 }:
 
 let
@@ -65,6 +66,7 @@ in rustPlatform.buildRustPackage {
     libsoup_3
     webkitgtk_4_1
     libayatana-appindicator
+    sqlite # linked as -lsqlite3 (rusqlite/sqlx); no longer pulled in by webkitgtk
   ];
 
   doCheck = false;

@@ -1,14 +1,15 @@
 {
-  "version": "7e05e9080b2e46cd35e6f0caa016360301258823",
+  "version": "1.1.2",
   "sources": {
     "src": {
       "owner": "NousResearch",
       "repo": "hermes-agent",
-      "rev": "{version}",
-      "hash": "sha256-myGU+PMwaJNTUYIPUp4BmxUAfryurM1QOKq3CgjQ4K8="
+      "rev": "v{version}",
+      "hash": "sha256-XCBqNsk+4Y9HlsLNSWeb9/q1qowRrdt6BlAjhZlBXZU="
     }
   },
   "update": {
-    "src": ["github-commit", "NousResearch/hermes-agent"]
+    "src": ["github", "NousResearch/hermes-agent"],
+    "note": "builds through the upstream nix/hermes-agent.nix; newer revisions have failed to evaluate (pmPackages), check with --trial"
   }
 }

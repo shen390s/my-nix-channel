@@ -4,6 +4,7 @@
   fetchFromGitHub,
   pkg-config,
   openssl,
+  libgit2,
 }:
 
 let
@@ -23,7 +24,8 @@ rustPlatform.buildRustPackage {
   inherit (info.depHashes) cargoHash;
 
   nativeBuildInputs = [ pkg-config ];
-  buildInputs = [ openssl ];
+  # rustPlatform sets LIBGIT2_NO_VENDOR, so libgit2-sys needs the system libgit2
+  buildInputs = [ openssl libgit2 ];
 
   doCheck = false;
 

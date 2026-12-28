@@ -1,7 +1,8 @@
 {
   lib,
-  python312Packages,
+  python313Packages,
   fetchFromGitHub,
+  buildNpmPackage,
   nodejs_22,
   makeWrapper,
   uv,
@@ -11,7 +12,7 @@ let
   info = builtins.fromJSON (builtins.readFile ./meta.json);
   s = info.sources.src;
   at = lib.replaceStrings [ "{version}" ] [ info.version ];
-  python = python312Packages;
+  python = python313Packages;
 
   # pdfplumber's test suite pulls in scipy/jupyter-server which have flaky tests.
   # Override pdfplumber to skip its check phase to avoid those transitive test failures.
@@ -20,24 +21,36 @@ let
     doInstallCheck = false;
   });
 
-  # Pre-built dashboard SPA (built from website/ with `npm ci && npm run build`).
-  # To rebuild: cd into a KiroCrew v0.17.0 checkout, cd website,
-  # npm ci && npm run build
-  # then tar the resulting website/dist (rooted at ./) into
-  # pkgs/k/kiro-crew/dashboard.tar.gz.
-  dashboard = builtins.path {
-    name = "kirocrew-dashboard-${info.version}";
-    path = ./dashboard.tar.gz;
-  };
-in python.buildPythonApplication rec {
-  pname = "kirocrew";
-  inherit (info) version;
-  pyproject = true;
-
   src = fetchFromGitHub {
     inherit (s) owner repo hash;
     rev = at s.rev;
   };
+
+  # The dashboard SPA, built from the same source's website/ (npm ci && npm run build).
+  # npmDepsHash lives in meta.json (depHashes); pkg-update recomputes it on a version bump.
+  dashboard = buildNpmPackage {
+    pname = "kirocrew-dashboard";
+    inherit (info) version;
+    inherit src;
+    sourceRoot = "${src.name}/website";
+    nodejs = nodejs_22;
+    npmDepsHash = info.depHashes.npmDepsHash;
+    # vite and tsc on the whole app need more than node's default heap
+    env.NODE_OPTIONS = "--max-old-space-size=6144";
+    # vite.config reads `git rev-parse` for the build id and falls back to the version
+    installPhase = ''
+      runHook preInstall
+      cp -r dist $out
+      runHook postInstall
+    '';
+  };
+in python.buildPythonApplication rec {
+  pname = "kirocrew";
+  inherit (info) version;
+  inherit src;
+  pyproject = true;
+
+  passthru = { inherit dashboard; };
 
   build-system = [
     python.setuptools
@@ -91,6 +104,7 @@ in python.buildPythonApplication rec {
     "cryptography"
     "publicsuffixlist"
     "opentelemetry-exporter-otlp-proto-http"
+    "multidict"
   ];
 
   # pysqlite3-binary is a binary wheel not available in nixpkgs;
@@ -114,11 +128,12 @@ in python.buildPythonApplication rec {
     ./increase-timeouts.patch
   ];
 
-  # Stage the pre-built dashboard into the source tree so setup.py's
+  # Stage the dashboard into the source tree so setup.py's
   # BuildWithFrontend class picks it up and includes it in the wheel.
   preBuild = ''
     mkdir -p src/kiro_crew/static/dist
-    tar xzf ${dashboard} -C src/kiro_crew/static/dist/
+    cp -r ${dashboard}/. src/kiro_crew/static/dist/
+    chmod -R u+w src/kiro_crew/static/dist
   '';
 
   postInstall = ''

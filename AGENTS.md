@@ -37,7 +37,7 @@ pkgs/<first-letter>/<name>/package.nix   self-contained package def + co-located
   `libcello_debug`, `unity_test_with_color`).
 - **Package dirs** are `pkgs/<first-letter>/<name>/`, one package per directory,
   always named `package.nix` (never `default.nix`). Patches (`.patch`) and
-  bundled assets (`dashboard.tar.gz`, `package-lock.json`) live next to it.
+  bundled assets (`package-lock.json`) live next to it.
 
 ## Adding a package
 
@@ -112,8 +112,10 @@ pkgs/<first-letter>/<name>/package.nix   self-contained package def + co-located
   sha256 hash (main branch moved)").
 - **`__noChroot = true`** appears in `pkgs/u/uem/package.nix` because Roswell/SBCL
   needs network and a writable `$HOME` during the build — don't remove it casually.
-- **`builtins.path`** wraps bundled tarballs (kiro-crew's `dashboard.tar.gz`) so
-  they are tracked as reproducible source rather than a raw string path.
+- **kiro-crew's dashboard is built from source** (`buildNpmPackage` over the
+  release's `website/`, exposed as `.#kiro-crew.dashboard`), not committed as a
+  tarball. Its `npmDepsHash` is in `meta.json` `depHashes`, so `pkg-update`
+  recomputes it on a version bump.
 
 ## Style
 

@@ -11,8 +11,14 @@
       "hash": "sha256-6oQ/PciM+DKOATvenDc3BSWDdpl9IIqm9DaJtfeBqEk="
     }
   },
+  "depHashes": {
+    "npmDepsHash": "sha256-O4DpO96mmaP/HyI8uFRnI2jzTcs8JcJ6jCa/exm+RIc="
+  },
   "update": {
-    "src": ["github", "kirodotdev/KiroCrew"],
-    "note": "check that dashboard.tar.gz and the patches in pkgs/k/kiro-crew still match the new version"
+    "src": [
+      "github",
+      "kirodotdev/KiroCrew"
+    ],
+    "note": "check that the patches in pkgs/k/kiro-crew still apply to the new version"
   }
 }
