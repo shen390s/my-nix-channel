@@ -1047,6 +1047,15 @@ def smoke_test(cfg, name, out):
     """Run the built binary with --version (fall back to --help)."""
     exe = cfg.get("smoke")
     bindir = os.path.join(out, "bin")
+    if exe == "none":
+        # GUI-only programs (Electron, Tauri) have no --version and exit when there is no display:
+        # check that the main binary is there and executable instead of running it.
+        names = sorted(os.listdir(bindir)) if os.path.isdir(bindir) else []
+        main = name if name in names else (names[0] if names else None)
+        if not main or not os.access(os.path.join(bindir, main), os.X_OK):
+            raise Fail(f"smoke test failed: no executable in {bindir}")
+        print(f"  smoke test: {main} is a GUI program, not run (smoke: none)")
+        return
     if not exe:
         names = sorted(os.listdir(bindir)) if os.path.isdir(bindir) else []
         if not names:

@@ -11,6 +11,7 @@
   },
   "update": {
     "auto": true,
+    "smoke": "none",
     "src": ["github", "OrchestratorInc/agent-orchestrator"]
   }
 }
