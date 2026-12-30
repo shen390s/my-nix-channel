@@ -1,12 +1,12 @@
 {
-  "version": "5.8.1",
+  "version": "5.8.2",
   "description": "A local-first markdown editor with bundled MCP server and AI agent surface (Tauri 2 + Vue 3)",
   "homepage": "https://github.com/zhitongblog/solomd",
   "license": "mit",
   "sources": {
     "src": {
       "url": "https://github.com/zhitongblog/solomd/releases/download/v{version}/SoloMD_{version}_amd64.deb",
-      "hash": "sha256-9zl7toKmuZ9rlb6p4aJqUMsPZM0iZV/jfNkW4YXGYho="
+      "hash": "sha256-9/xWQUZ8qSsYCET55eCa1Y53rSqMCOrkyjoYK5X6goc="
     }
   },
   "update": {
