@@ -410,10 +410,14 @@ def cycle(a):
         elif cfg.get("attr", name) not in upd.flake_attrs():
             rec.update(status="manual", reason="not exported by the flake: cannot be built here")
         else:
-            # reuse an earlier result for the same upstream version
+            # reuse an earlier result for the same upstream version, as long as its patch still applies
+            # to the repository as it is now (a hand edit of the package makes it stale: rebuild then)
             same = old.get("latest") == r["latest"] and old.get("current") == r["current"]
-            cand_ok = old.get("status") == "built" and os.path.exists(
-                os.path.join(publish, old.get("candidate", {}).get("patch", "-")))
+            cand_patch = os.path.join(publish, old.get("candidate", {}).get("patch", "-"))
+            cand_ok = old.get("status") == "built" and os.path.exists(cand_patch) and subprocess.run(
+                ["git", "-C", work, "apply", "--check", cand_patch], capture_output=True).returncode == 0
+            if same and old.get("status") == "built" and not cand_ok:
+                log(f"-- {name}: the earlier candidate no longer applies to {rev}: building it again")
             retry_wait = parse_duration(a.retry_failed_after)
             if same and cand_ok:
                 rec.update({k: old[k] for k in ("status", "candidate", "log") if k in old})

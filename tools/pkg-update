@@ -597,6 +597,33 @@ def cache_options(cache):
     return opts
 
 
+def merge_candidate_meta(cfg, patch, server, cand):
+    """When the server's patch does not apply (your files moved on since it was made) but it changes
+    nothing except the package's meta.json, carry over what the server computed -- version, source hashes
+    and dependency hashes -- into your own meta.json, keeping your other edits. Returns True if done."""
+    files = set(re.findall(r"^diff --git a/(\S+) b/", patch.decode(errors="replace"), re.M))
+    meta_path = pkg_file(cfg)
+    rel = os.path.relpath(meta_path, ROOT)
+    if not cfg.get("json") or files != {rel} or not cand.get("meta"):
+        return False
+    try:
+        new = json.loads(server_get(server, cand["meta"]))
+        mine = json.load(open(meta_path))
+        mine["version"] = new["version"]
+        for k, s in new.get("sources", {}).items():
+            if k not in mine.get("sources", {}):
+                return False  # a source was added or renamed: compute it here
+            mine["sources"][k]["hash"] = s.get("hash")
+        if new.get("depHashes"):
+            mine.setdefault("depHashes", {}).update(new["depHashes"])
+    except Exception:
+        return False
+    open(meta_path, "w").write(dump_meta(mine))
+    subprocess.run(["git", "-C", ROOT, "add", rel], check=True)
+    print("  the server's patch was made from older files: took its version and hashes into your meta.json")
+    return True
+
+
 def apply_one(name, report, server, verify, build, nix_args):
     """Apply the server's built candidate of one package to the local files (staged, never committed).
 
@@ -625,17 +652,25 @@ def apply_one(name, report, server, verify, build, nix_args):
     tmp.close()
     try:
         chk = subprocess.run(["git", "-C", ROOT, "apply", "--check", "--index", tmp.name], capture_output=True, text=True)
-        if chk.returncode != 0:
-            print("  the patch does not apply to your files: they differ from repository revision "
-                  f"{report.get('revision')} the server built from.\n  "
-                  + chk.stderr.strip().replace("\n", "\n  ")[-300:])
+        before = open(pkg_file(cfg), "rb").read()
+        if chk.returncode == 0:
+            subprocess.run(["git", "-C", ROOT, "apply", "--index", tmp.name], check=True, capture_output=True)
+            merged = False
+        elif merge_candidate_meta(cfg, patch, server, cand):
+            merged = True
+        else:
+            # not an error: the package is computed here instead (the caller says so)
+            print("  note: the server's patch was made from older files than yours")
             return "conflict", False, False
-        subprocess.run(["git", "-C", ROOT, "apply", "--index", tmp.name], check=True, capture_output=True)
         if verify:
             bad = verify_sources(cfg)
             if bad:
-                subprocess.run(["git", "-C", ROOT, "apply", "-R", "--index", tmp.name], capture_output=True)
-                print(f"  FAILED: {bad}\n  the patch was reverted")
+                if merged:
+                    open(pkg_file(cfg), "wb").write(before)
+                    subprocess.run(["git", "-C", ROOT, "add", pkg_file(cfg)], capture_output=True)
+                else:
+                    subprocess.run(["git", "-C", ROOT, "apply", "-R", "--index", tmp.name], capture_output=True)
+                print(f"  FAILED: {bad}\n  the change was reverted")
                 return "failed", False, False
         print("  applied and staged (not committed)")
         ok = True
