@@ -129,7 +129,11 @@ def load_updater(work):
     global _loads
     _loads += 1
     os.environ["PKG_REPO"] = work
-    path = os.path.join(HERE, "pkg-update")
+    # Prefer the clone's own pkg-update: meta.json fields such as "smoke" follow the repository,
+    # so the logic that reads them must too (the installed copy lags until the next deploy).
+    path = os.path.join(work, "tools", "pkg-update")
+    if not os.path.isfile(path):
+        path = os.path.join(HERE, "pkg-update")
     loader = importlib.machinery.SourceFileLoader(f"pkgupdate_{_loads}", path)
     spec = importlib.util.spec_from_loader(loader.name, loader)
     mod = importlib.util.module_from_spec(spec)
