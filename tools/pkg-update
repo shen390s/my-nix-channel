@@ -528,6 +528,8 @@ def server_note(row):
         cached = " and in the cache" if (cand.get("cache") or {}).get("verified") else ""
         return f"built on {sv['builder']}{cached} ({age_text(cand['built_at'])} ago): pkg-update --apply {row['name']}"
     if st == "failed":
+        if sv.get("transient"):
+            return f"server: download failed, retried next cycle ({sv.get('reason') or 'see its log'})"
         return f"server build FAILED: {sv.get('reason') or 'see its log'}"
     if st in ("building", "pending"):
         return f"server: {st}"

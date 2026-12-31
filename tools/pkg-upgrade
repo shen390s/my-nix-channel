@@ -47,6 +47,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -244,6 +245,18 @@ def failure_reason(text):
     return "update or build failed"
 
 
+TRANSIENT = re.compile(
+    r"read timed out|connection (?:timed out|reset|refused|aborted)|timeout was reached"
+    r"|failed to download|unable to download|could not resolve host|temporary failure in name resolution"
+    r"|remote end closed connection|ssl: unexpected eof|unexpected eof while reading"
+    r"|http error 5\d\d|status code 5\d\d|curl: \((?:6|7|18|28|35|52|56)\)", re.I)
+
+
+def is_transient(text):
+    """A failure that says nothing about the package: the network (or an upstream server) failed."""
+    return bool(TRANSIENT.search(text or ""))
+
+
 def build_candidate(upd, name, cfg, current, latest, a, work, publish):
     """Bump `name` to `latest` in the scratch clone, build it and smoke-test it.
 
@@ -313,6 +326,8 @@ def build_candidate(upd, name, cfg, current, latest, a, work, publish):
     rec = {"status": status, "log": f"candidates/{name}/{latest}/build.log"}
     if reason:
         rec["reason"] = reason.splitlines()[0][:300]
+        if status == "failed" and is_transient(text):
+            rec["transient"] = True  # a download that timed out or was cut: retried on the next cycle
     if candidate:
         rec["candidate"] = candidate
     return rec
@@ -431,7 +446,8 @@ def cycle(a):
                         rec["status"] = "pending"  # the output was garbage-collected: build it again
                         rec.pop("candidate", None)
                         todo.append(name)
-            elif same and old.get("status") == "failed" and t0 - old.get("finished", 0) < retry_wait:
+            elif (same and old.get("status") == "failed" and not old.get("transient")
+                  and t0 - old.get("finished", 0) < retry_wait):
                 rec.update({k: old[k] for k in ("status", "reason", "log", "finished") if k in old})
             else:
                 rec["status"] = "pending"
