@@ -15,10 +15,8 @@
     "npmDepsHash": "sha256-O4DpO96mmaP/HyI8uFRnI2jzTcs8JcJ6jCa/exm+RIc="
   },
   "update": {
-    "src": [
-      "github",
-      "kirodotdev/KiroCrew"
-    ],
+    "auto": true,
+    "src": ["github", "kirodotdev/KiroCrew"],
     "note": "check that the patches in pkgs/k/kiro-crew still apply to the new version"
   }
 }

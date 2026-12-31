@@ -12,9 +12,10 @@
     }
   },
   "depHashes": {
-    "cargoHash": null
+    "cargoHash": "sha256-R/zdwA1Ti9sjTCXbb5r7WullJfyM/A2SI9F8aO+L3to="
   },
   "update": {
+    "auto": true,
     "src": ["github", "codewhale-hq/Codewhale"]
   }
 }

@@ -3,6 +3,8 @@
   rustPlatform,
   fetchFromGitHub,
   pkg-config,
+  aws-lc,
+  oniguruma,
   dbus,
   openssl,
 }:
@@ -27,7 +29,9 @@ rustPlatform.buildRustPackage {
   doCheck = false;
 
   nativeBuildInputs = [ pkg-config ];
-  buildInputs = [ dbus openssl ];
+  # rustPlatform's cargo hook forces system libraries (AWS_LC_SYS_USE_SYSTEM,
+  # RUSTONIG_SYSTEM_LIBONIG), so aws-lc-sys and onig_sys need them as inputs
+  buildInputs = [ aws-lc oniguruma dbus openssl ];
 
   meta = {
     inherit (info) description homepage;
