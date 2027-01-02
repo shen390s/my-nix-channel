@@ -1,12 +1,12 @@
 {
-  "version": "0.45.0",
+  "version": "0.45.1",
   "description": "Faster LaTeX editor",
   "homepage": "https://github.com/skadge/texcraft",
   "license": "asl20",
   "sources": {
     "src": {
       "url": "https://github.com/skadge/texcraft/releases/download/v{version}/TeXCraft-{version}-x86_64.AppImage",
-      "hash": "sha256-VZtFfp+elZ/fQO6OuTTG1MSsmugh2TN+hyd72v5rtnw="
+      "hash": "sha256-C0c3JN2BEtwsi1u44lRkfEdqNX5iaCDVzV0evWqWTAY="
     }
   },
   "update": {
