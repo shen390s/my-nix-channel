@@ -227,6 +227,16 @@ def push_to_attic(a, store_path, state_dir):
     return {"cache": info}
 
 
+def inputs_id(work, cfg):
+    """Identity of what a build depends on in the repository: the package's directory and the tools.
+    A failure is worth retrying at once when this changed since (the fix may be in it)."""
+    ids = []
+    for path in (os.path.join("pkgs", cfg["dir"]), "tools"):
+        p = git(work, "rev-parse", f"HEAD:{path}", check=False)
+        ids.append(p.stdout.strip() if p.returncode == 0 else "-")
+    return ":".join(ids)
+
+
 def candidate_dir(publish, name, version):
     return os.path.join(publish, "candidates", name, version)
 
@@ -449,8 +459,11 @@ def cycle(a):
                         rec.pop("candidate", None)
                         todo.append(name)
             elif (same and old.get("status") == "failed" and not old.get("transient")
-                  and t0 - old.get("finished", 0) < retry_wait):
-                rec.update({k: old[k] for k in ("status", "reason", "log", "finished") if k in old})
+                  and t0 - old.get("finished", 0) < retry_wait
+                  and old.get("inputs") == inputs_id(work, cfg)):
+                # (a failure recorded before "inputs" existed, or one whose package files or tools changed
+                # since, is retried now: the change may be the fix)
+                rec.update({k: old[k] for k in ("status", "reason", "log", "finished", "inputs") if k in old})
             else:
                 rec["status"] = "pending"
                 todo.append(name)
@@ -470,6 +483,8 @@ def cycle(a):
         publish_report(publish, report)
         res = build_candidate(upd, name, upd.SOURCES[name], rec["current"], rec["latest"], a, work, publish)
         rec.update(res)
+        if res["status"] == "failed":
+            rec["inputs"] = inputs_id(work, upd.SOURCES[name])
         rec["finished"] = time.time()
         if res["status"] == "built":
             log(f"   built, smoke test {res['candidate']['smoke']} ({res['candidate']['build_seconds']}s)")
