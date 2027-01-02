@@ -142,7 +142,9 @@ def load_updater(work):
     return mod
 
 
-class Timeout(Exception):
+class Timeout(BaseException):
+    # BaseException: pkg-update's `except Exception` around a build would otherwise swallow the alarm
+    # and report an empty "FAILED:" instead of "timed out after Ns"
     pass
 
 

@@ -9,7 +9,8 @@
     }
   },
   "update": {
+    "auto": true,
     "src": ["github", "NousResearch/hermes-agent"],
-    "note": "builds through the upstream nix/hermes-agent.nix; newer revisions have failed to evaluate (pmPackages), check with --trial"
+    "note": "builds through the upstream nix/hermes-agent.nix (package.nix mirrors its packages.nix); if a release changes that file's arguments the build fails here first"
   }
 }

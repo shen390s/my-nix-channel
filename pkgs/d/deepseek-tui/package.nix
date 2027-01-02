@@ -5,6 +5,7 @@
   pkg-config,
   aws-lc,
   oniguruma,
+  sqlite,
   dbus,
   openssl,
 }:
@@ -31,7 +32,11 @@ rustPlatform.buildRustPackage {
   nativeBuildInputs = [ pkg-config ];
   # rustPlatform's cargo hook forces system libraries (AWS_LC_SYS_USE_SYSTEM,
   # RUSTONIG_SYSTEM_LIBONIG), so aws-lc-sys and onig_sys need them as inputs
-  buildInputs = [ aws-lc oniguruma dbus openssl ];
+  buildInputs = [ aws-lc oniguruma sqlite dbus openssl ];
+
+  # The release profile uses thin LTO, which makes the final link take hours on the builder
+  # (longer than the upgrade server's per-package limit). Skip LTO; the binary is a little larger.
+  env.CARGO_PROFILE_RELEASE_LTO = "off";
 
   meta = {
     inherit (info) description homepage;
